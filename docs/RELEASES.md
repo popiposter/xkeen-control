@@ -2,6 +2,31 @@
 
 ## Current release
 
+Signed stable [v0.4.26](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.26)
+was published on 2026-11-28 from independently reviewed
+[PR #248](https://github.com/popiposter/xkeen-control/pull/248) and exact merged
+source `f223bc26ea1cb874d781e11783fd7fd0d2c0853a`, tree
+`3eff1200ad116cf1187a593bd4131756dc7e3df9`, source epoch `1795857497`.
+Local FULL passed on the reviewed PR HEAD
+`8abac83507cb8b454db8584bc70970ecd8a503f6`, which has the same tree.
+
+Protected [run #46129858274](https://github.com/popiposter/xkeen-control/actions/runs/46129858274)
+passed hosted qualification and signed publication. Ten fresh unauthenticated
+downloads passed both pinned-key signatures, the two signed asset inventories
+and all nine checksums. The manifests agree on source, version, channel and
+source epoch.
+
+| Binary | Bytes | SHA256 |
+| --- | ---: | --- |
+| linux/arm64 | 16,646,304 | `0baad4d6f7d68f3108f9a2e16933f8c06fa2efd0a73f004ed885b6619ef52b86` |
+| linux/mipsle soft-float | 19,202,239 | `c388d6aff5608b235b194a6ddb7233ba8f84cde463b28bc3b07b2d78c966b022` |
+
+[#247](https://github.com/popiposter/xkeen-control/issues/247) adds an optional
+private fallback URL for manual and automatic subscription refreshes. Signed
+installation and configuration of the fallback URLs on KN1811 are pending.
+
+## Historical stable 0.4.24
+
 Signed stable [v0.4.24](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.24),
 published 2026-11-16 from independently reviewed [PR #237](https://github.com/popiposter/xkeen-control/pull/237)
 and exact merged source `e721a1f9abfa7cb027f1a60dedd4c1151ec495de`, tree

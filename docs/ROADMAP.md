@@ -2,15 +2,14 @@
 
 This is the current sequencing/status authority. Issues contain detailed task contracts; historical milestone logs are [archived](archive/README.md).
 
-## Current state (2026-11-16)
+## Current state (2026-11-28)
 
-Signed stable [v0.4.24](RELEASES.md) is published from independently reviewed
-source `e721a1f9abfa7cb027f1a60dedd4c1151ec495de` and installed-verified on
-KN1811. [#235](https://github.com/popiposter/xkeen-control/issues/235) balances
-the RTT shortlist, repeat measurements and measured pool across subscription
-sources. The installed two-member provisional pool and native configuration were
-preserved by the panel update. The first live source-diverse nightly review is
-pending; its next scheduled window is 2026-11-17 at 04:00 router time.
+Signed stable [v0.4.26](RELEASES.md) is published from independently reviewed
+source `f223bc26ea1cb874d781e11783fd7fd0d2c0853a`.
+[#247](https://github.com/popiposter/xkeen-control/issues/247) adds an optional
+private fallback URL per subscription. Manual and automatic refreshes try it
+after a failed primary fetch. Both signed architectures and the public assets
+were verified. KN1811 signed installation and configuration are pending.
 
 [#236](https://github.com/popiposter/xkeen-control/issues/236) tracks a measured
 standby/return design. Current availability recovery can apply a provisional
