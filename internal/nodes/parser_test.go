@@ -64,6 +64,28 @@ func TestParseLegacyFragmentInSubscription(t *testing.T) {
 	}
 }
 
+func TestSubscriptionPrefersStandardFinalMask(t *testing.T) {
+	original := syntheticXHTTPFinalMaskProfile
+	withLegacy := strings.Replace(original, "&fm=", "&fragment=10-20,30-40,tlshello&fm=", 1)
+	standard, err := ParseProfile(original)
+	if err != nil || standard.VLESS.FinalMask == nil {
+		t.Fatalf("invalid synthetic modern profile: %v", err)
+	}
+	profiles, err := ParseSubscriptionBody([]byte(base64.StdEncoding.EncodeToString([]byte(withLegacy))))
+	if err != nil || len(profiles) != 1 || profiles[0].VLESS.FinalMask == nil || *profiles[0].VLESS.FinalMask != *standard.VLESS.FinalMask {
+		t.Fatalf("subscription did not use standard FinalMask: %v", err)
+	}
+	for _, invalid := range []string{
+		strings.Replace(withLegacy, "&fm=%7B", "&fm=invalid%7B", 1),
+		strings.Replace(withLegacy, "&fm=", "&fm=&FM=", 1),
+		strings.Replace(withLegacy, "&fragment=", "&fragment=10-20,30-40,tlshello&Fragment=", 1),
+	} {
+		if _, err := ParseSubscriptionBody([]byte(invalid)); err == nil {
+			t.Fatal("invalid or duplicate mask field was accepted")
+		}
+	}
+}
+
 func TestParseProfileStrictXHTTPFinalMask(t *testing.T) {
 	parsed, err := ParseProfile(syntheticXHTTPFinalMaskProfile)
 	if err != nil {

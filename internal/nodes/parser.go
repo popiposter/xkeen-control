@@ -116,21 +116,26 @@ func ParseProfile(raw string) (ParsedProfile, error) {
 		Authority:   firstValue(values, "authority", ""),
 		Mode:        firstValue(values, "mode", ""),
 	}
-	if legacy, present := values["fragment"]; present {
-		if _, alsoFinalMask := values["fm"]; alsoFinalMask {
+	finalMask, hasFinalMask := values["fm"]
+	legacy, hasLegacyFragment := values["fragment"]
+	switch {
+	case hasFinalMask:
+		// fm is the canonical Xray share field. Some providers also emit a
+		// legacy fragment setting for older clients.
+		if hasLegacyFragment && finalMask[0] == "" {
 			return ParsedProfile{}, errors.New("ambiguous Finalmask fragment")
 		}
+		profile.FinalMask, err = parseFinalMask(finalMask[0])
+		if err != nil {
+			return ParsedProfile{}, err
+		}
+	case hasLegacyFragment:
 		length, delayAndPackets, hasLength := strings.Cut(legacy[0], ",")
 		delay, packets, hasDelay := strings.Cut(delayAndPackets, ",")
 		if !hasLength || !hasDelay {
 			return ParsedProfile{}, errors.New("invalid Finalmask fragment")
 		}
 		profile.FinalMask = &FinalMask{Fragment: FinalMaskFragment{Packets: packets, Length: length, Delay: delay}}
-	} else {
-		profile.FinalMask, err = parseFinalMask(firstValue(values, "fm", ""))
-		if err != nil {
-			return ParsedProfile{}, err
-		}
 	}
 	// A TCP host accompanying an explicitly empty headerType has no header to
 	// apply to. Providers may emit it as inert metadata in their share links.
