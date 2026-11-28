@@ -651,22 +651,18 @@ func (m *Manager) refreshSavedSubscription(ctx context.Context, subscriptionID s
 		return automaticRefreshResult{}, err
 	}
 	baseDigest := registryDigest(before)
-	if err := validateSubscriptionURL(target.URL); err != nil {
+	if validateSubscriptionURL(target.URL) != nil {
 		return automaticRefreshResult{}, automaticError(autoRefreshFetch, false, false)
 	}
-	if m.fetcher == nil {
-		return automaticRefreshResult{}, automaticError(autoRefreshFetch, false, false)
-	}
-	body, err := m.fetcher.Fetch(ctx, target.URL)
+	parsed, err := fetchSubscriptionProfiles(ctx, m.fetcher, target.URL, target.FallbackURL)
 	if err != nil {
 		if ctx.Err() != nil {
 			return automaticRefreshResult{}, ctx.Err()
 		}
+		if errors.Is(err, ErrSubscriptionContent) {
+			return automaticRefreshResult{}, automaticError(autoRefreshContent, false, false)
+		}
 		return automaticRefreshResult{}, automaticError(autoRefreshFetch, false, false)
-	}
-	parsed, err := ParseSubscriptionBody(body)
-	if err != nil {
-		return automaticRefreshResult{}, automaticError(autoRefreshContent, false, false)
 	}
 	candidate, err := buildSubscriptionCandidate(before, target, parsed)
 	if err != nil {

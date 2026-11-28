@@ -547,6 +547,11 @@ func (m *Manager) PreviewBatchRemove(binding string, nodeIDs []string) (Preview,
 }
 
 func (m *Manager) PreviewRefresh(ctx context.Context, binding, subscriptionID, name, rawURL string) (Preview, error) {
+	return m.PreviewRefreshWithFallback(ctx, binding, subscriptionID, name, rawURL, nil)
+}
+
+// fallbackURL is optional. Nil retains the saved value and an empty string clears it.
+func (m *Manager) PreviewRefreshWithFallback(ctx context.Context, binding, subscriptionID, name, rawURL string, fallbackURL *string) (Preview, error) {
 	registry, err := m.current()
 	if err != nil {
 		return Preview{}, err
@@ -556,6 +561,7 @@ func (m *Manager) PreviewRefresh(ctx context.Context, binding, subscriptionID, n
 		return Preview{}, err
 	}
 	existingSubscription := -1
+	fallback := ""
 	if subscriptionID != "" {
 		if !validSubscriptionID(subscriptionID) {
 			return Preview{}, errors.New("invalid subscription identity")
@@ -572,20 +578,23 @@ func (m *Manager) PreviewRefresh(ctx context.Context, binding, subscriptionID, n
 		if rawURL == "" {
 			rawURL = registry.Subscriptions[existingSubscription].URL
 		}
+		fallback = registry.Subscriptions[existingSubscription].FallbackURL
 		if name == "" {
 			name = registry.Subscriptions[existingSubscription].Name
 		}
 	}
-	if err := validateSubscriptionURL(rawURL); err != nil {
+	if fallbackURL != nil {
+		fallback = *fallbackURL
+	}
+	if validateSubscriptionURL(rawURL) != nil || !validFallbackURL(rawURL, fallback) {
 		return Preview{}, ErrSubscriptionRejected
 	}
-	body, err := m.fetcher.Fetch(ctx, rawURL)
+	parsed, err := fetchSubscriptionProfiles(ctx, m.fetcher, rawURL, fallback)
 	if err != nil {
-		return Preview{}, ErrSubscriptionFetch
-	}
-	parsed, err := ParseSubscriptionBody(body)
-	if err != nil {
-		return Preview{}, ErrSubscriptionContent
+		if ctx.Err() != nil {
+			return Preview{}, ErrSubscriptionFetch
+		}
+		return Preview{}, err
 	}
 	if subscriptionID == "" {
 		subscriptionID, err = randomSubscriptionID()
@@ -597,7 +606,7 @@ func (m *Manager) PreviewRefresh(ctx context.Context, binding, subscriptionID, n
 		return Preview{}, errors.New("invalid subscription identity")
 	}
 	name = safeName(name, "Subscription")
-	target := Subscription{ID: subscriptionID, Name: name, URL: rawURL, Enabled: true}
+	target := Subscription{ID: subscriptionID, Name: name, URL: rawURL, FallbackURL: fallback, Enabled: true}
 	for index := range registry.Subscriptions {
 		if registry.Subscriptions[index].ID == subscriptionID {
 			target.Enabled = registry.Subscriptions[index].Enabled

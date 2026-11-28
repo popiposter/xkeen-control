@@ -518,6 +518,8 @@ function NodeWorkspace({ measurements, nodes, subscriptions, performance, manual
   const toggleColumn = (key, value) => setColumns((previous) => { const next = { ...previous, [key]: value }; try { localStorage.setItem('xkeen.node-columns.v1', JSON.stringify(next)) } catch {} return next })
   const [profiles, setProfiles] = useState('')
   const [subscriptionUrl, setSubscriptionUrl] = useState('')
+  const [subscriptionFallback, setSubscriptionFallback] = useState('')
+  const [removeSubscriptionFallback, setRemoveSubscriptionFallback] = useState(false)
   const [subscriptionName, setSubscriptionName] = useState('')
   const [subscriptionID, setSubscriptionID] = useState('')
   const [replacement, setReplacement] = useState('')
@@ -611,12 +613,16 @@ function NodeWorkspace({ measurements, nodes, subscriptions, performance, manual
     setSubscriptionID('')
     setSubscriptionName('')
     setSubscriptionUrl('')
+    setSubscriptionFallback('')
+    setRemoveSubscriptionFallback(false)
   }
 
   const startNewSubscription = () => {
     setSubscriptionID('')
     setSubscriptionName('')
     setSubscriptionUrl('')
+    setSubscriptionFallback('')
+    setRemoveSubscriptionFallback(false)
     setComposer('subscription')
   }
 
@@ -624,7 +630,22 @@ function NodeWorkspace({ measurements, nodes, subscriptions, performance, manual
     setSubscriptionID(subscription.id)
     setSubscriptionName(subscription.name || '')
     setSubscriptionUrl('')
+    setSubscriptionFallback('')
+    setRemoveSubscriptionFallback(false)
     setComposer('subscription')
+  }
+
+  const hasSavedFallback = subscriptions.some((subscription) => subscription.id === subscriptionID && subscription.hasFallback)
+
+  const previewSubscription = (event) => {
+    event.preventDefault()
+    const fallback = subscriptionFallback.trim()
+    requestPreview('/api/v1/subscriptions/refresh/preview', {
+      ...(subscriptionID ? { subscriptionId: subscriptionID } : {}),
+      name: subscriptionName,
+      url: subscriptionUrl,
+      ...(fallback || removeSubscriptionFallback ? { fallbackUrl: removeSubscriptionFallback ? '' : fallback } : {}),
+    })
   }
 
   const changeSort = (key) => {
@@ -768,12 +789,15 @@ function NodeWorkspace({ measurements, nodes, subscriptions, performance, manual
       <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" type="button" onClick={closeComposer}>Cancel</Button><Button type="submit" disabled={busy || lifecycleBlocked || !profiles.trim()}>Preview add</Button></div>
     </FieldGroup></form></CardContent></Card>}
 
-    {composer === 'subscription' && <Card className="composer"><CardHeader><CardTitle>{subscriptionID ? 'Update subscription' : 'New subscription'}</CardTitle></CardHeader><CardContent><form onSubmit={(event) => { event.preventDefault(); requestPreview('/api/v1/subscriptions/refresh/preview', { ...(subscriptionID ? { subscriptionId: subscriptionID } : {}), name: subscriptionName, url: subscriptionUrl }) }}>
+    {composer === 'subscription' && <Card className="composer"><CardHeader><CardTitle>{subscriptionID ? 'Update subscription' : 'New subscription'}</CardTitle></CardHeader><CardContent><form onSubmit={previewSubscription}>
       <FieldGroup>
       <Field><FieldLabel htmlFor="subscription-name">Display name</FieldLabel>
       <Input id="subscription-name" value={subscriptionName} onChange={(event) => setSubscriptionName(event.target.value)} placeholder="Home provider" /></Field>
       <Field><FieldLabel htmlFor="subscription-url">Subscription URL</FieldLabel>
       <Input id="subscription-url" type="url" value={subscriptionUrl} onChange={(event) => setSubscriptionUrl(event.target.value)} placeholder={subscriptionID ? 'Leave blank to keep the saved URL' : 'https://…'} autoComplete="off" spellCheck={false} /></Field>
+      <Field><FieldLabel htmlFor="subscription-fallback">Fallback subscription URL</FieldLabel>
+      <Input id="subscription-fallback" type="url" value={subscriptionFallback} onChange={(event) => setSubscriptionFallback(event.target.value)} disabled={removeSubscriptionFallback} placeholder={hasSavedFallback ? 'Leave blank to keep the saved fallback' : 'https://…'} autoComplete="off" spellCheck={false} /></Field>
+      {hasSavedFallback && <label className="flex items-center gap-2"><input type="checkbox" checked={removeSubscriptionFallback} onChange={(event) => setRemoveSubscriptionFallback(event.target.checked)} />Remove saved fallback</label>}
       <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" type="button" onClick={closeComposer}>Cancel</Button><Button type="submit" disabled={busy || lifecycleBlocked || (!subscriptionID && !subscriptionUrl.trim())}>{subscriptionID ? 'Preview update' : 'Preview subscription'}</Button></div>
     </FieldGroup></form></CardContent></Card>}
 

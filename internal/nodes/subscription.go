@@ -103,6 +103,33 @@ func validateSubscriptionURL(rawURL string) error {
 	return nil
 }
 
+func validFallbackURL(primary, fallback string) bool {
+	return fallback == "" || fallback != primary && validateSubscriptionURL(fallback) == nil
+}
+
+// fetchSubscriptionProfiles uses the fallback only if fetching fails. A
+// fetched but inadmissible subscription must still fail closed.
+func fetchSubscriptionProfiles(ctx context.Context, fetcher SubscriptionFetcher, primary, fallback string) ([]ParsedProfile, error) {
+	if fetcher == nil {
+		return nil, ErrSubscriptionFetch
+	}
+	body, err := fetcher.Fetch(ctx, primary)
+	if err != nil && fallback != "" && ctx.Err() == nil {
+		body, err = fetcher.Fetch(ctx, fallback)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err != nil {
+		return nil, ErrSubscriptionFetch
+	}
+	profiles, err := ParseSubscriptionBody(body)
+	if err != nil {
+		return nil, ErrSubscriptionContent
+	}
+	return profiles, nil
+}
+
 type safeDialer struct {
 	Resolver IPResolver
 }

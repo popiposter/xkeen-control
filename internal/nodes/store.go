@@ -82,7 +82,7 @@ func ParseCanonical(contents []byte) (Registry, error) {
 		registry.Subscriptions = make([]Subscription, len(wire.Subscriptions))
 		for index, subscription := range wire.Subscriptions {
 			registry.Subscriptions[index] = Subscription{
-				ID: subscription.ID, Name: subscription.Name, URL: subscription.URL,
+				ID: subscription.ID, Name: subscription.Name, URL: subscription.URL, FallbackURL: subscription.FallbackURL,
 				Enabled: subscription.Enabled == nil || *subscription.Enabled,
 			}
 		}
@@ -103,10 +103,11 @@ type strictRegistry struct {
 }
 
 type strictSubscription struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	URL     string `json:"url"`
-	Enabled *bool  `json:"enabled"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	FallbackURL string `json:"fallbackUrl,omitempty"`
+	Enabled     *bool  `json:"enabled"`
 }
 
 func decodeStrictJSON(contents []byte, target any) error {
