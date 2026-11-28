@@ -50,10 +50,11 @@ type Source struct {
 }
 
 type Subscription struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	URL     string `json:"url"`
-	Enabled bool   `json:"enabled"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	FallbackURL string `json:"fallbackUrl,omitempty"`
+	Enabled     bool   `json:"enabled"`
 }
 
 // UnmarshalJSON keeps subscriptions created before the enabled flag was
@@ -61,15 +62,17 @@ type Subscription struct {
 // state; an explicit false remains disabled.
 func (s *Subscription) UnmarshalJSON(data []byte) error {
 	var record struct {
-		ID      string `json:"id"`
-		Name    string `json:"name"`
-		URL     string `json:"url"`
-		Enabled *bool  `json:"enabled"`
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		URL         string `json:"url"`
+		FallbackURL string `json:"fallbackUrl,omitempty"`
+		Enabled     *bool  `json:"enabled"`
 	}
 	if err := json.Unmarshal(data, &record); err != nil {
 		return err
 	}
 	s.ID, s.Name, s.URL = record.ID, record.Name, record.URL
+	s.FallbackURL = record.FallbackURL
 	s.Enabled = record.Enabled == nil || *record.Enabled
 	return nil
 }
@@ -128,6 +131,7 @@ type PublicNode struct {
 }
 
 type PublicSubscription struct {
+	HasFallback bool               `json:"hasFallback,omitempty"`
 	ID          string             `json:"id"`
 	Name        string             `json:"name"`
 	Enabled     bool               `json:"enabled"`
@@ -187,7 +191,7 @@ func (r Registry) Validate() error {
 	}
 	subscriptions := make(map[string]struct{}, len(r.Subscriptions))
 	for _, subscription := range r.Subscriptions {
-		if !validSubscriptionID(subscription.ID) || !validDisplay(subscription.Name, MaxNameLength) || subscription.URL == "" {
+		if !validSubscriptionID(subscription.ID) || !validDisplay(subscription.Name, MaxNameLength) || subscription.URL == "" || !validFallbackURL(subscription.URL, subscription.FallbackURL) {
 			return errors.New("invalid subscription record")
 		}
 		if _, exists := subscriptions[subscription.ID]; exists {
@@ -275,7 +279,7 @@ func (r Registry) PublicNodes() []PublicNode {
 func (r Registry) PublicSubscriptions() []PublicSubscription {
 	result := make([]PublicSubscription, 0, len(r.Subscriptions))
 	for _, subscription := range r.Subscriptions {
-		item := PublicSubscription{ID: subscription.ID, Name: subscription.Name, Enabled: subscription.Enabled}
+		item := PublicSubscription{ID: subscription.ID, Name: subscription.Name, Enabled: subscription.Enabled, HasFallback: subscription.FallbackURL != ""}
 		for _, node := range r.Nodes {
 			if node.Source.Type == "subscription" && node.Source.SubscriptionID == subscription.ID {
 				item.NodeCount++

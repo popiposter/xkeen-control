@@ -150,6 +150,7 @@ async function prepare(page) {
     pending: new Map(),
     previewNumber: 0,
     subscriptionEnabled: true,
+    subscriptionHasFallback: false,
     missingNextRefresh: false,
     exactRefreshRemovalIDs: [nodeID(3)],
     manualPolls: 0,
@@ -184,7 +185,7 @@ async function prepare(page) {
         const autoRefresh = state.subscriptionEnabled
           ? { state: 'deferred', nextRunAt: new Date(Date.now() + 300000).toISOString(), lastSuccessAt: new Date(Date.now() - 60000).toISOString(), lastResult: 'noop', errorCode: 'authority-busy' }
           : { state: 'disabled' }
-        return json(route, { total: nodes.length, nodes, subscriptions: [{ id: 'sub-12345678', name: 'Provider', enabled: state.subscriptionEnabled, nodeCount: nodes.filter((node) => node.sourceType === 'subscription').length, staleCount: 0, autoRefresh }] })
+        return json(route, { total: nodes.length, nodes, subscriptions: [{ id: 'sub-12345678', name: 'Provider', enabled: state.subscriptionEnabled, hasFallback: state.subscriptionHasFallback, nodeCount: nodes.filter((node) => node.sourceType === 'subscription').length, staleCount: 0, autoRefresh }] })
       }
       case '/api/v1/performance': {
         if (state.manual.state === 'running' && state.manualPolls > 0) {
@@ -569,6 +570,31 @@ test('keeps entered subscription URL readable, clears it, and retains saved URL 
   ])
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0])
   await expect(page.locator('body')).not.toContainText('synthetic-token')
+})
+
+test('previews replacement and removal of a saved fallback URL without revealing it', async ({ page }) => {
+  const prepared = await prepare(page)
+  page.__nodesIssues = prepared.issues
+  prepared.state.subscriptionHasFallback = true
+  await openNodes(page)
+  const editor = page.getByRole('button', { name: 'Edit Provider', exact: true })
+  const fallback = page.getByLabel('Fallback subscription URL', { exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Preview node change' })
+  await editor.click()
+  await expect(fallback).toHaveValue('')
+  const replacement = 'https://fallback.example/synthetic-secret'
+  await fallback.fill(replacement)
+  await page.getByRole('button', { name: 'Preview update', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await expect(dialog).not.toContainText(replacement)
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await editor.click()
+  await page.getByRole('checkbox', { name: 'Remove saved fallback' }).check()
+  await expect(fallback).toBeDisabled()
+  await page.getByRole('button', { name: 'Preview update', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  const requests = prepared.state.requests.filter((request) => request.path === '/api/v1/subscriptions/refresh/preview')
+  expect(requests.map((request) => request.body.fallbackUrl)).toEqual([replacement, ''])
 })
 
 test('keeps effective and manual impact warnings for exact provider removals', async ({ page }) => {

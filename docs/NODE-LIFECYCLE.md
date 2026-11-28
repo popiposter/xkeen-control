@@ -45,6 +45,17 @@ verification to fail. Strategy compatibility now belongs to full Xray validation
 selector membership and native runtime checks remain. Node update does not change
 native strategy, routing, DNS or health settings.
 
+### Fallback URL for subscription refresh
+
+Each subscription can store one optional HTTPS fallback URL in the private node
+registry. Manual previews and automatic refreshes fetch the primary URL first.
+If fetching fails, they try the fallback once through the same guarded fetcher.
+A downloaded response that fails parsing or candidate validation is rejected.
+The normal transaction preserves the existing subscription identity and saved
+node choices. The subscription editor can retain, replace or remove the fallback.
+The Nodes projection shows only whether the fallback is configured. Encrypted
+node backups retain it.
+
 ## Continuous health checks
 
 The installed core is Xray26.9.30. Its Observatory performs an HTTP request through

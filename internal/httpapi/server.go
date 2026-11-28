@@ -1069,9 +1069,10 @@ func (s *Server) previewBatchRemove(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) previewSubscription(w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		SubscriptionID string `json:"subscriptionId"`
-		Name           string `json:"name"`
-		URL            string `json:"url"`
+		SubscriptionID string  `json:"subscriptionId"`
+		Name           string  `json:"name"`
+		URL            string  `json:"url"`
+		FallbackURL    *string `json:"fallbackUrl"`
 	}
 	if !s.decodeMutation(w, r, &request) {
 		return
@@ -1081,7 +1082,7 @@ func (s *Server) previewSubscription(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, "node operations unavailable")
 			return
 		}
-		preview, err := s.nodes.PreviewRefresh(r.Context(), session.CSRFToken, request.SubscriptionID, request.Name, request.URL)
+		preview, err := s.nodes.PreviewRefreshWithFallback(r.Context(), session.CSRFToken, request.SubscriptionID, request.Name, request.URL, request.FallbackURL)
 		s.writeNodeOperationResult(w, preview, err)
 	})
 }
