@@ -22,7 +22,7 @@ var supportedQueryKeys = map[string]struct{}{
 	"encryption": {}, "flow": {}, "security": {}, "sni": {}, "servername": {},
 	"fp": {}, "fingerprint": {}, "pbk": {}, "publickey": {}, "sid": {}, "shortid": {},
 	"spx": {}, "spiderx": {}, "type": {}, "network": {}, "path": {}, "host": {},
-	"servicename": {}, "mode": {}, "fm": {},
+	"servicename": {}, "mode": {}, "fm": {}, "fragment": {},
 	"headertype": {}, "authority": {},
 }
 
@@ -116,9 +116,21 @@ func ParseProfile(raw string) (ParsedProfile, error) {
 		Authority:   firstValue(values, "authority", ""),
 		Mode:        firstValue(values, "mode", ""),
 	}
-	profile.FinalMask, err = parseFinalMask(firstValue(values, "fm", ""))
-	if err != nil {
-		return ParsedProfile{}, err
+	if legacy, present := values["fragment"]; present {
+		if _, alsoFinalMask := values["fm"]; alsoFinalMask {
+			return ParsedProfile{}, errors.New("ambiguous Finalmask fragment")
+		}
+		length, delayAndPackets, hasLength := strings.Cut(legacy[0], ",")
+		delay, packets, hasDelay := strings.Cut(delayAndPackets, ",")
+		if !hasLength || !hasDelay {
+			return ParsedProfile{}, errors.New("invalid Finalmask fragment")
+		}
+		profile.FinalMask = &FinalMask{Fragment: FinalMaskFragment{Packets: packets, Length: length, Delay: delay}}
+	} else {
+		profile.FinalMask, err = parseFinalMask(firstValue(values, "fm", ""))
+		if err != nil {
+			return ParsedProfile{}, err
+		}
 	}
 	// A TCP host accompanying an explicitly empty headerType has no header to
 	// apply to. Providers may emit it as inert metadata in their share links.
