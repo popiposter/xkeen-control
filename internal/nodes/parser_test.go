@@ -35,6 +35,35 @@ func TestParseProfileStrictVLESSReality(t *testing.T) {
 	}
 }
 
+func TestParseLegacyFragmentInSubscription(t *testing.T) {
+	const finalMask = `&fm=%7B%22fragment%22%3A%7B%22packets%22%3A%22tlshello%22%2C%22length%22%3A%2250-100%22%2C%22interval%22%3A%2210-20%22%7D%7D`
+	legacy := strings.Replace(syntheticXHTTPFinalMaskProfile, finalMask, "&fragment=50-100%2C10-20%2Ctlshello", 1)
+	if legacy == syntheticXHTTPFinalMaskProfile {
+		t.Fatal("synthetic profile did not contain FinalMask")
+	}
+	want, err := ParseProfile(syntheticXHTTPFinalMaskProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{legacy, base64.StdEncoding.EncodeToString([]byte(legacy))} {
+		profiles, err := ParseSubscriptionBody([]byte(body))
+		if err != nil || len(profiles) != 1 || profiles[0].VLESS.FinalMask == nil || *profiles[0].VLESS.FinalMask != *want.VLESS.FinalMask || profiles[0].VLESS.SourceKey() != want.VLESS.SourceKey() {
+			t.Fatalf("legacy fragment did not retain FinalMask and source identity: %v", err)
+		}
+	}
+	for _, query := range []string{
+		"&fragment=50-100,10-20", "&fragment=0-100,10-20,tlshello",
+		"&fragment=50-100,60001,tlshello", "&fragment=50-100,10-20,1-3",
+		"&fragment=50-100,10-20,tlshello,7", "&fragment=", "&fragment=50-100,10-20,tlshello&fm=",
+		"&fragment=50-100,10-20,tlshello&Fragment=50-100,10-20,tlshello",
+	} {
+		invalid := strings.Replace(syntheticXHTTPFinalMaskProfile, finalMask, query, 1)
+		if _, err := ParseSubscriptionBody([]byte(invalid)); err == nil {
+			t.Fatalf("accepted invalid synthetic fragment query: %s", query)
+		}
+	}
+}
+
 func TestParseProfileStrictXHTTPFinalMask(t *testing.T) {
 	parsed, err := ParseProfile(syntheticXHTTPFinalMaskProfile)
 	if err != nil {
