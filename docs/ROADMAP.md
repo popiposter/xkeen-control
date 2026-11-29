@@ -2,14 +2,15 @@
 
 This is the current sequencing/status authority. Issues contain detailed task contracts; historical milestone logs are [archived](archive/README.md).
 
-## Current state (2026-11-28)
+## Current state (2026-11-29)
 
-Signed stable [v0.4.26](RELEASES.md) is published from independently reviewed
-source `f223bc26ea1cb874d781e11783fd7fd0d2c0853a`.
-[#247](https://github.com/popiposter/xkeen-control/issues/247) adds an optional
-private fallback URL per subscription. Manual and automatic refreshes try it
-after a failed primary fetch. Both signed architectures and the public assets
-were verified. KN1811 signed installation and configuration are pending.
+Signed stable [v0.4.28](RELEASES.md) is published from independently reviewed
+source `bb2b9ca8a7f3b0900c080511f8585af3bc85552f` and installed-verified on
+KN1811. [#247](https://github.com/popiposter/xkeen-control/issues/247) added
+a private fallback URL for manual and scheduled subscription refresh.
+[#252](https://github.com/popiposter/xkeen-control/issues/252) resolved the
+remaining dual-format profile rejection. Both fallbacks are saved on KN1811.
+A repeat refresh preview matched the committed registry.
 
 [#236](https://github.com/popiposter/xkeen-control/issues/236) tracks a measured
 standby/return design. Current availability recovery can apply a provisional

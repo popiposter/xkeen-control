@@ -2,6 +2,45 @@
 
 ## Current release
 
+Signed stable [v0.4.28](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.28)
+was published on 2026-11-28 from independently reviewed
+[PR #253](https://github.com/popiposter/xkeen-control/pull/253) and exact merged
+source `bb2b9ca8a7f3b0900c080511f8585af3bc85552f`, tree
+`5b0214d9f00f1a8ccaedfaa97f746e6787213f96`, source epoch `1795859866`.
+Local FULL passed on the reviewed PR HEAD
+`3af26d6510bd29cc7898ea372c818e638f4b977b`, which has the same tree.
+
+Protected [run #46132895359](https://github.com/popiposter/xkeen-control/actions/runs/46132895359)
+passed hosted qualification and signed publication. Ten fresh public downloads
+passed both pinned-key signatures, both signed asset inventories and all nine
+checksums. Both manifests match the released source and platform tuple.
+
+| Binary | Bytes | SHA256 |
+| --- | ---: | --- |
+| linux/arm64 | 16,646,304 | `bdbe0ed18418135c5542585930876c2496858b90487c7c900a1e668c83a9707d` |
+| linux/mipsle soft-float | 19,202,239 | `1c46972b71d6d68600793d20092a67a46c135e982f21ffea820447b034ee26be` |
+
+[#252](https://github.com/popiposter/xkeen-control/issues/252) gives validated
+standard FinalMask precedence in dual-format profiles. On 2026-11-29 the
+KN1811 panel reached `installed-verified` with the published ARM64 hash.
+The approved refresh saved the second fallback and validated the full native
+candidate. A repeat preview found no changes. Routing and Observatory files
+were preserved. The four remaining observed pool members, panel health, LAN
+DNS and HTTPS were verified. MIPS hardware installation was not exercised.
+
+## Historical stable 0.4.27
+
+Signed [v0.4.27](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.27)
+added support for legacy-only fragment links in
+[#250](https://github.com/popiposter/xkeen-control/issues/250). Protected
+[run #46131879535](https://github.com/popiposter/xkeen-control/actions/runs/46131879535)
+published exact source `b3b93b504182ca0601edc2590a45ee8a596b938c`.
+Both pinned signatures and the public asset checksums were verified.
+The version was not installed on KN1811 after read-only parsing found the
+remaining dual-format rejection.
+
+## Historical stable 0.4.26
+
 Signed stable [v0.4.26](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.26)
 was published on 2026-11-28 from independently reviewed
 [PR #248](https://github.com/popiposter/xkeen-control/pull/248) and exact merged
@@ -23,7 +62,8 @@ source epoch.
 
 [#247](https://github.com/popiposter/xkeen-control/issues/247) adds an optional
 private fallback URL for manual and automatic subscription refreshes. Signed
-installation and configuration of the fallback URLs on KN1811 are pending.
+installation on KN1811 was verified. The first fallback was saved on this
+version with zero node changes. The second was completed on v0.4.28.
 
 ## Historical stable 0.4.24
 
