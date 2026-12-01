@@ -1,0 +1,35 @@
+:root {
+  color-scheme: light dark;
+  font: 16px/1.5 system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: var(--tg-theme-bg-color, Canvas);
+  color: var(--tg-theme-text-color, CanvasText);
+}
+
+main {
+  max-width: 32rem;
+  padding: 1.25rem;
+  margin-inline: auto;
+}
+
+h1 { margin: 0 0 1.25rem; font-size: 1.35rem; }
+h2 { margin: 0; font-size: 1rem; }
+p { margin: .55rem 0 1rem; }
+
+button {
+  min-height: 44px;
+  padding: .5rem .85rem;
+  border: 0;
+  border-radius: .5rem;
+  background: var(--tg-theme-button-color, #175ea9);
+  color: var(--tg-theme-button-text-color, white);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+button:disabled { opacity: .6; cursor: default; }
+button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }

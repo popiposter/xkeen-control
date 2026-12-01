@@ -1,0 +1,8 @@
+{
+  "operatorUserId": 100000001,
+  "operatorBotId": 100000002,
+  "operatorUsername": "@example_xkeen_operator_bot",
+  "agentBotId": 100000003,
+  "agentUsername": "@example_xkeen_agent_bot",
+  "appUrl": "https://app123.tgcloud.ai/"
+}
