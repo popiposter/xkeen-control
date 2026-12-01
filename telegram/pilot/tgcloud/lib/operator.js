@@ -1,4 +1,4 @@
-import { fresh, parseProbe, privateMessage, probeButton, probeText, probeTTL, validId } from "./protocol.js";
+import { fresh, parseProbe, privateMessage, probeButton, probeText, probeTTL, validBotIdentity, validId } from "./protocol.js";
 
 export function authorizeApp(ctx, operatorUserId, now) {
   const identity = ctx?.initData;
@@ -8,9 +8,8 @@ export function authorizeApp(ctx, operatorUserId, now) {
 }
 
 export function operatorBotMatches(bot, config) {
-  return bot.id === config.operatorBotId &&
-    "@" + bot.username?.toLowerCase() === config.operatorUsername.toLowerCase() &&
-    bot.can_communicate_with_bots === true;
+  return validBotIdentity(bot) && bot.id === config.operatorBotId &&
+    "@" + bot.username.toLowerCase() === config.operatorUsername.toLowerCase();
 }
 
 export function pilotOperator(api, store, config, clock = () => Math.floor(Date.now() / 1000)) {

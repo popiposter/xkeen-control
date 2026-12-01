@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { authorizeApp, pilotOperator } from "../tgcloud/lib/operator.js";
+import { agentIdentity } from "../agent.js";
+import { authorizeApp, operatorBotMatches, pilotOperator } from "../tgcloud/lib/operator.js";
 import { agentReply, probeButton, probeText } from "../tgcloud/lib/protocol.js";
 import { pilotStore } from "../tgcloud/lib/store.js";
 
@@ -38,7 +39,7 @@ function fixture(t) {
   const menus = [];
   const api = {
     async getMe() {
-      return { id: 102, username: "pilot_operator_bot", can_communicate_with_bots: true };
+      return { id: 102, is_bot: true, username: "pilot_operator_bot" };
     },
     async sendMessage(payload) {
       sent.push(payload);
@@ -50,6 +51,18 @@ function fixture(t) {
   const operator = pilotOperator(api, store, config, () => now);
   return { store, operator, api, sent, callbacks, menus, advance(seconds) { now += seconds; } };
 }
+
+test("BotFullInfo verifies both bot identities while the agent still requires an empty webhook", async () => {
+  const agent = { id: 103, is_bot: true, username: "pilot_agent_bot" };
+  const operator = { id: 102, is_bot: true, username: "pilot_operator_bot" };
+  assert.equal(await agentIdentity(async method => method === "getMe" ? agent : { url: "" }), agent);
+  await assert.rejects(agentIdentity(async method => method === "getMe" ? agent : { url: "https://example.test/" }), {
+    message: "agent-webhook-active"
+  });
+  assert.equal(operatorBotMatches(operator, config), true);
+  assert.equal(operatorBotMatches(agent, config), false);
+  assert.equal(operatorBotMatches({ ...operator, is_bot: false }, config), false);
+});
 
 function callback(id = 77, date = baseTime, userId = 101) {
   return {

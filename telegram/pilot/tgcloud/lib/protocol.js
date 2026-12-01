@@ -6,6 +6,11 @@ export function validId(id) {
   return Number.isSafeInteger(id) && id > 0 && id < Number.MAX_SAFE_INTEGER;
 }
 
+export function validBotIdentity(bot) {
+  return validId(bot?.id) && bot.is_bot === true &&
+    typeof bot.username === "string" && /^[a-z0-9_]{2,29}bot$/i.test(bot.username);
+}
+
 export function fresh(unixSeconds, now, maxAge = probeTTL) {
   return validId(unixSeconds) && unixSeconds <= now + futureSkew && now - unixSeconds <= maxAge;
 }

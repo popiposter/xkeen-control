@@ -10,7 +10,7 @@ export default async function getRouter(input, ctx) {
   }
   if (input?.checkBinding === true) {
     if (!operatorBotMatches(await api.getMe(), config)) {
-      throw new EndpointError("Операторский бот не совпадает с конфигурацией или не включён Bot-to-Bot Mode.", { code: "BINDING_MISMATCH" });
+      throw new EndpointError("Serverless привязан к другому боту. Проверьте токены оператора.", { code: "BINDING_MISMATCH" });
     }
     return { bound: true };
   }

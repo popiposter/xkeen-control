@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { readConfig } from "./configure.js";
-import { agentReply, privateMessage, validId } from "./tgcloud/lib/protocol.js";
+import { agentReply, privateMessage, validBotIdentity, validId } from "./tgcloud/lib/protocol.js";
 
 class ProviderError extends Error {
   constructor(code, retrySeconds = 0) {
@@ -76,12 +76,13 @@ async function findMessage(call, match, ready, duration) {
   throw new ProviderError("timed-out");
 }
 
-async function agentIdentity(call) {
+export async function agentIdentity(call) {
   const me = await call("getMe", {});
+  if (!validBotIdentity(me)) throw new ProviderError("agent-identity");
+
   const webhook = await call("getWebhookInfo", {});
-  if (!validId(me.id) || me.is_bot !== true || me.can_communicate_with_bots !== true || webhook.url !== "") {
-    throw new ProviderError("agent-bot-mode");
-  }
+  if (typeof webhook?.url !== "string") throw new ProviderError("agent-webhook-status");
+  if (webhook.url !== "") throw new ProviderError("agent-webhook-active");
   return me;
 }
 
@@ -103,8 +104,8 @@ async function prepare(call, me) {
   const match = /^(app[1-9]\d*):\S+$/.exec(cloudToken ?? "");
   if (!match) throw new ProviderError("serverless-token-format");
   const operator = await telegram(botToken)("getMe", {});
-  if (!validId(operator.id) || operator.id === me.id || operator.can_communicate_with_bots !== true) {
-    throw new ProviderError("operator-bot-mode");
+  if (!validBotIdentity(operator) || operator.id === me.id) {
+    throw new ProviderError("operator-identity");
   }
 
   const operatorUserId = await identify(call, me);
