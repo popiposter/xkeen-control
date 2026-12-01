@@ -1,0 +1,8 @@
+{
+  "static": {
+    "source": "mini-app",
+    "headers": [
+      { "path": "/*", "set": { "Referrer-Policy": "no-referrer" } }
+    ]
+  }
+}

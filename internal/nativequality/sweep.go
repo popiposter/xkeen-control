@@ -57,23 +57,28 @@ func (s *Service) startReview(parent context.Context, trigger string, manual boo
 // for an explicit Stage. A manual test is refused while the nightly window
 // runs, because the window restarts Xray around it.
 func (s *Service) startReviewDone(parent context.Context, trigger string, manual bool) (chan struct{}, error) {
+	done, _, err := s.startTrackedReview(parent, trigger, manual, false)
+	return done, err
+}
+
+func (s *Service) startTrackedReview(parent context.Context, trigger string, manual, track bool) (chan struct{}, uint64, error) {
 	if s.Editor == nil || s.Lease == nil || s.Reader == nil || s.Nodes == nil || s.Measurement == nil || s.Resources == nil {
-		return nil, ErrUnavailable
+		return nil, 0, ErrUnavailable
 	}
 	// The operator's "test all and apply" is explicit, so it runs even when
 	// automatic maintenance is switched off; a profile without automatic
 	// reviews still refuses it.
 	if !manual && (!s.profile().Automatic || s.AutomaticDisabled && trigger != "operator") {
-		return nil, ErrUnavailable
+		return nil, 0, ErrUnavailable
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.cancel != nil || s.autoApplying || s.recovering || ((trigger == "manual" || trigger == "operator" || trigger == "provisional-recheck") && s.maintenance.Phase != "") {
-		return nil, c1.ErrManualBusy
+		return nil, 0, c1.ErrManualBusy
 	}
 	if s.status.InspectionRequired {
 		// Not transient: the operator must inspect first.
-		return nil, ErrUnavailable
+		return nil, 0, ErrUnavailable
 	}
 
 	s.status.StartReason = ""
@@ -85,39 +90,39 @@ func (s *Service) startReviewDone(parent context.Context, trigger string, manual
 				s.status.StartReason = "native-speed-conflict"
 			}
 		}
-		return nil, err
+		return nil, 0, err
 	}
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
 	w, err := s.Editor.Workspace(ctx)
 	if err != nil || w.Pending != nil || !w.TargetsComplete {
 		s.status.ReviewReason = "configuration-pending-or-unavailable"
-		return nil, ErrUnavailable
+		return nil, 0, ErrUnavailable
 	}
 	routing := w.Documents["05_routing.json"].Text
 	nodes := s.Nodes(ctx)
 	pool, index, err := measurementPool(routing, nodes, w.Targets)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	resolved, orphans, _, err := resolveActivePool(routing, nodes, w.Targets, true)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	activePool := append(append([]string(nil), resolved...), orphans...)
 	criteria, err := readCriteria(routing, w.Documents["07_observatory.json"].Text, index)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if probeRouteShadowed(routing) {
 		s.status.ReviewReason = "probe-route-shadowed"
-		return nil, ErrUnavailable
+		return nil, 0, ErrUnavailable
 	}
 	now := time.Now().UTC()
 	snapshot := s.Reader.Snapshot(ctx)
 	if !snapshot.APIReachable || !snapshot.RoutingReachable || snapshot.Balancer.Override != "" {
 		s.status.ReviewReason = "native-override-or-unavailable"
-		return nil, ErrUnavailable
+		return nil, 0, ErrUnavailable
 	}
 	quotaPath := s.QuotaPath
 	if quotaPath == "" {
@@ -126,19 +131,23 @@ func (s *Service) startReviewDone(parent context.Context, trigger string, manual
 	quotaUnlock, err := acquireQuotaLock(quotaPath)
 	if err != nil {
 		s.status.ReviewReason = "quota-busy-or-unavailable"
-		return nil, err
+		return nil, 0, err
 	}
 	limits := s.reviewLimits()
 	previous, err := readQuotaLocked(quotaPath, now)
 	if err != nil || previous.InspectionRequired {
 		quotaUnlock()
 		s.status.ReviewReason = "quota-unavailable-or-exhausted"
-		return nil, errQuota
+		return nil, 0, errQuota
 	}
 	if trigger == "provisional-recheck" && !provisionalRecheckEligible(previous, now, s.nextMaintenance, s.settings(), snapshot, resolved) {
 		quotaUnlock()
 		s.status.ReviewReason = "provisional-recheck-ineligible"
-		return nil, ErrUnavailable
+		return nil, 0, ErrUnavailable
+	}
+	if err := ctx.Err(); err != nil {
+		quotaUnlock()
+		return nil, 0, err
 	}
 	// Every enabled node is probed; the speed phase then takes the fastest
 	// answering ones (revision 2026-10-11). There is no rotating subset.
@@ -161,8 +170,11 @@ func (s *Service) startReviewDone(parent context.Context, trigger string, manual
 	s.status = Status{State: "running", Digest: w.Digest, Generation: s.status.Generation + 1, PoolCount: len(pool), ActivePoolCount: len(activePool), ActivePool: append([]string(nil), activePool...), OrphanedPool: append([]string(nil), orphans...), ActivePoolState: "frozen-at-review", EligibleCount: plan.TotalEligible, TotalEligible: plan.TotalEligible, LatencyLimitMS: criteria.maxRTT, LatencySource: criteria.latencySource, ReviewTrigger: trigger, ReviewPhase: "rtt", ManualSample: manual, Progress: c1.AdaptivePerformanceStatus{State: "running"}, AppliedState: "not-attempted"}
 	observeNativeSelection(&s.status, snapshot, now)
 	frozen := c1.AdaptiveGeneration{NativeQuality: true, Generation: s.status.Generation, StartedAt: now, CurrentTarget: snapshot.Balancer.NativeSelected}
+	if track {
+		s.trackedGeneration, s.trackedResult = frozen.Generation, nil
+	}
 	go s.runSweep(job, cancelJob, done, frozen, plan, w.Digest, quotaPath, quotaUnlock, manual)
-	return done, nil
+	return done, frozen.Generation, nil
 }
 
 // rttPrePhaseChunk bounds how long one pre-phase step holds the panel lease:
@@ -298,6 +310,7 @@ func (s *Service) runSweep(ctx context.Context, cancel context.CancelFunc, done 
 		s.status.State = "deferred"
 		s.status.ReviewReason = reason
 		s.status.Progress = c1.AdaptivePerformanceStatus{State: "deferred"}
+		s.retainTrackedResultLocked()
 		// A closed probe gate is retried before the next probe is admitted, so
 		// it needs no inspection flag of its own.
 		s.cancel = nil
@@ -509,6 +522,7 @@ func (s *Service) runSweep(ctx context.Context, cancel context.CancelFunc, done 
 			s.status.State = "failed"
 		}
 	}
+	s.retainTrackedResultLocked()
 	inspection := s.status.InspectionRequired
 	// A completed automatic review that applied or kept its measured pool ends
 	// a provisional recovery pool's label.

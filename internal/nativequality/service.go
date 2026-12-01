@@ -150,8 +150,10 @@ type Service struct {
 	Recovered func(context.Context, RecoveryStatus)
 	// maintenance is the current or last nightly window and nextMaintenance
 	// the next planned start.
-	maintenance     MaintenanceStatus
-	nextMaintenance time.Time
+	maintenance       MaintenanceStatus
+	nextMaintenance   time.Time
+	trackedGeneration uint64
+	trackedResult     *Status
 }
 
 func (s *Service) Read() Status {
@@ -188,16 +190,7 @@ func (s *Service) Read() Status {
 	}
 	// Rank the completed measurement using the same throughput/health cost as
 	// Stage. Old results remain labelled as measurements, never as applied state.
-	costs, rankErr := c1.NativeQualityCosts(s.result, s.result.CompletedAt, s.pool)
-	if rankErr == nil {
-		byMatch := make(map[string]float64)
-		for _, cost := range costs {
-			byMatch[cost.Match] = cost.Value
-		}
-		for i, tag := range s.rankPool(s.result, costs) {
-			value.Ranking = append(value.Ranking, RankedNode{Tag: tag, Rank: i + 1, Cost: byMatch["^"+regexp.QuoteMeta(tag)+"$"]})
-		}
-	}
+	value.Ranking = append(value.Ranking, s.measurementRankingLocked()...)
 	groups := make(map[string]string, len(s.sourceGroups))
 	for tag, group := range s.sourceGroups {
 		groups[tag] = group
@@ -476,6 +469,13 @@ func (s *Service) SetManualOverride(ctx context.Context, target string) error {
 // single-flight. External CLI/cron are not serialized: digest drift rejects Stage.
 func (s *Service) Start(ctx context.Context) error {
 	return s.startReview(ctx, "manual", true)
+}
+
+// StartTracked admits the same measure-only job as the panel and returns the
+// generation under the admission lock. Callers must read back that generation.
+func (s *Service) StartTracked(ctx context.Context) (uint64, error) {
+	_, generation, err := s.startTrackedReview(ctx, "manual", true, true)
+	return generation, err
 }
 
 // StartAndApply runs the nightly review pipeline now, at the operator's

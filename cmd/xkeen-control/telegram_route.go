@@ -22,15 +22,23 @@ func telegramRoute(control xrayapi.RoutingController) func(context.Context) bool
 		defer mu.Unlock()
 		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 		defer cancel()
-		rules, err := control.ListRules(ctx)
+		found, err := telegramRoutePresent(ctx, control)
 		if err != nil {
 			return false
 		}
-		for _, rule := range rules {
-			if rule.RuleTag == xrayapi.NotifyRuleTag {
-				return true
-			}
-		}
-		return control.AddRule(ctx, xrayapi.NotifyRule(), true) == nil
+		return found || control.AddRule(ctx, xrayapi.NotifyRule(), true) == nil
 	}
+}
+
+func telegramRoutePresent(ctx context.Context, control xrayapi.RoutingController) (bool, error) {
+	rules, err := control.ListRules(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, rule := range rules {
+		if rule.RuleTag == xrayapi.NotifyRuleTag {
+			return true, nil
+		}
+	}
+	return false, nil
 }

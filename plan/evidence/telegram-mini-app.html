@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>XKeen Control · Telegram</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --page: #e9eef4;
+      --surface: #fff;
+      --ink: #172237;
+      --muted: #516278;
+      --line: #dce5ef;
+      --subtle: #f0f5fa;
+      --accent: #165fb4;
+      --accent-fill: #e5effc;
+      --button: #125caa;
+      --button-text: #fff;
+      --good: #176745;
+      --bad: #9a3e26;
+      --shadow: #1c344516;
+      font: 15px/1.5 system-ui, sans-serif;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --page: #141d29;
+        --surface: #1e2939;
+        --ink: #eef4fa;
+        --muted: #b6c4d7;
+        --line: #3a4b60;
+        --subtle: #27364a;
+        --accent: #a4d0ff;
+        --accent-fill: #2a4260;
+        --button: #a4d0ff;
+        --button-text: #10233b;
+        --good: #9be2be;
+        --bad: #ffc1af;
+        --shadow: #0003;
+      }
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--page); }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    button:disabled { cursor: default; opacity: .58; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    h1, h2, p, ul, dl, dd { margin: 0; }
+    h1 { font-size: 1.4rem; letter-spacing: -.025em; }
+    h2 { font-size: 1rem; letter-spacing: -.01em; }
+    .shell { max-width: 720px; margin: 32px auto; }
+    .header, main, dialog { background: var(--surface); }
+    .header {
+      border-radius: 16px 16px 0 0;
+      border-bottom: 1px solid var(--line);
+      padding: 18px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .header p, .muted, caption, dt { color: var(--muted); font-size: .85rem; }
+    main { border-radius: 0 0 16px 16px; padding: 20px 22px 24px; box-shadow: 0 12px 32px var(--shadow); }
+    .view-switch { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--subtle); }
+    .view-switch button, .router-list button, .chat-buttons button {
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      padding: 6px 12px;
+      min-height: 44px;
+    }
+    [aria-pressed="true"], .view-switch button[aria-pressed="true"], .router-list button[aria-pressed="true"] {
+      color: var(--accent);
+      background: var(--accent-fill);
+      font-weight: 650;
+    }
+    .router-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+    .router-list button, .chat-buttons button { background: var(--subtle); }
+    .router-list button { display: flex; align-items: center; gap: 8px; }
+    .dot { width: .56rem; height: .56rem; border-radius: 50%; background: currentColor; flex: none; }
+    .good { color: var(--good); }
+    .bad { color: var(--bad); }
+    .quiet { color: var(--muted); }
+    .section { margin-top: 23px; padding-top: 16px; border-top: 1px solid var(--line); }
+    .section-header { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+    .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 10px; }
+    .facts dd { font-weight: 600; }
+    .test-state { margin: 9px 0 14px; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .action {
+      padding: 8px 13px;
+      min-height: 44px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      border-radius: 8px;
+      font-weight: 650;
+    }
+    .action:not(:disabled):hover, .chat-buttons button:hover { border-color: var(--accent); }
+    .primary { color: var(--button-text); background: var(--button); border-color: var(--button); }
+    progress { display: block; width: 100%; height: 7px; margin: 10px 0; accent-color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: .87rem; }
+    th, td { padding: 8px 4px; text-align: right; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: var(--muted); font-weight: 600; line-height: 1.2; }
+    caption { text-align: left; padding-bottom: 6px; }
+    .chat-message { background: var(--subtle); border-radius: 13px; padding: 12px 14px; margin: 8px 0 10px; white-space: pre-line; }
+    .chat-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .chat-buttons button { border: 1px solid transparent; }
+    dialog { color: var(--ink); border: 1px solid var(--line); border-radius: 14px; padding: 18px; width: min(91vw, 450px); }
+    dialog::backdrop { background: #10192799; }
+    dialog p { margin: 9px 0 15px; }
+    small { font-size: .85rem; }
+
+    @media (max-width: 752px) {
+      .shell { margin: 0; }
+      .header, main { border-radius: 0; padding-inline: 16px; }
+      main { min-height: calc(100dvh - 83px); box-shadow: none; }
+    }
+    @media (max-width: 375px) {
+      .header, main { padding-inline: 12px; }
+      .view-switch button, .router-list button { padding-inline: 9px; }
+      table { font-size: .8rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="header">
+      <div>
+        <h1>XKeen Control</h1>
+        <p>Демо · синтетические данные</p>
+      </div>
+      <nav class="view-switch" aria-label="Интерфейс Telegram">
+        <button type="button" data-view="app" aria-pressed="true">Mini App</button>
+        <button type="button" data-view="chat" aria-pressed="false">Чат</button>
+      </nav>
+    </header>
+    <main>
+      <section aria-labelledby="routers-title">
+        <h2 id="routers-title">Роутеры</h2>
+        <div class="router-list" role="group" aria-labelledby="routers-title" id="routers"></div>
+      </section>
+
+      <div id="app">
+        <section class="section" aria-labelledby="status-title">
+          <div class="section-header">
+            <h2 id="status-title">VPN и связь</h2>
+            <span class="muted" id="freshness"></span>
+          </div>
+          <dl class="facts">
+            <div><dt>Telegram</dt><dd id="transport"></dd></div>
+            <div><dt>Xray</dt><dd id="engine"></dd></div>
+            <div><dt>Доступность узлов</dt><dd id="health"></dd></div>
+            <div><dt>VPN с устройства</dt><dd>Не проверялся</dd></div>
+          </dl>
+        </section>
+
+        <section class="section" aria-labelledby="pool-title">
+          <div class="section-header">
+            <h2 id="pool-title">Активный пул</h2>
+            <span class="muted" id="pool-count"></span>
+          </div>
+          <p id="pool" class="test-state"></p>
+          <p id="native-selected" class="muted"></p>
+        </section>
+
+        <section class="section" aria-labelledby="quality-title">
+          <h2 id="quality-title">Тест скорости</h2>
+          <p id="test-state" class="test-state" role="status"></p>
+          <progress id="test-progress" aria-label="Ход теста" max="4" hidden></progress>
+          <table id="results" hidden>
+            <caption>Сравнение измеренных узлов</caption>
+            <thead>
+              <tr><th scope="col">Узел</th><th scope="col">RTT, мс</th><th scope="col">Загрузка, Мбит/с</th><th scope="col">Отдача, Мбит/с</th></tr>
+            </thead>
+            <tbody id="results-body"></tbody>
+          </table>
+          <div class="actions">
+            <button type="button" class="action primary" data-command="start">Запустить тест</button>
+            <button type="button" class="action" data-command="preview" hidden>Проверить изменения пула</button>
+          </div>
+        </section>
+      </div>
+
+      <section id="chat" class="section" aria-labelledby="chat-title" hidden>
+        <h2 id="chat-title">Личный чат</h2>
+        <p id="chat-message" class="chat-message" role="status"></p>
+        <div class="chat-buttons">
+          <button type="button" data-command="status">Статус VPN</button>
+          <button type="button" data-command="pool">Активный пул</button>
+          <button type="button" data-command="start">Тест скорости</button>
+          <button type="button" data-view="app">Открыть Mini App</button>
+          <button type="button" data-command="preview" hidden>Проверить изменения пула</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="confirmation" aria-labelledby="confirmation-title">
+    <h2 id="confirmation-title"></h2>
+    <p id="confirmation-body"></p>
+    <form method="dialog" class="actions">
+      <button value="cancel" class="action" autofocus>Отмена</button>
+      <button value="confirm" class="action primary" id="confirmation-action"></button>
+    </form>
+  </dialog>
+
+  <script>
+    const routers = [
+      { alias: "Дом", transport: "На связи", engine: "Работает", healthy: 3, age: "12 с назад", pool: ["Узел A", "Узел B", "Узел C"], selected: "Узел B", state: "good",
+        samples: [["Узел D", 41, 96, 27], ["Узел A", 45, 84, 23], ["Узел B", 52, 70, 19], ["Узел C", 73, 39, 13]] },
+      { alias: "Дача", transport: "На связи", engine: "Работает", healthy: 1, age: "25 с назад", pool: ["Узел A", "Узел C", "Узел E"], selected: "Узел A", state: "bad",
+        samples: [["Узел B", 54, 46, 17], ["Узел A", 60, 41, 15], ["Узел C", 78, 28, 8], ["Узел E", null, null, null]] },
+      { alias: "Мастерская", transport: "Нет связи", engine: "Неизвестно", healthy: null, age: "8 мин назад", pool: ["Узел B", "Узел C"], selected: null, state: "quiet", samples: [] }
+    ];
+
+    let active = routers[0];
+    let surface = "app";
+    let chatMode = "status";
+    let pending = null;
+    const get = id => document.getElementById(id);
+    const dialog = get("confirmation");
+    const views = document.querySelectorAll(".view-switch [data-view]");
+    const startButtons = document.querySelectorAll('[data-command="start"]');
+    const previewButtons = document.querySelectorAll('[data-command="preview"]');
+
+    const routerButtons = routers.map(router => {
+      const button = document.createElement("button");
+      button.type = "button";
+      const dot = document.createElement("span");
+      dot.setAttribute("aria-hidden", "true");
+      dot.className = "dot";
+      button.append(dot, router.alias);
+      button.addEventListener("click", () => {
+        active = router;
+        chatMode = "status";
+        render();
+      });
+      get("routers").append(button);
+      return button;
+    });
+
+    function render() {
+      routerButtons.forEach((button, index) => {
+        const router = routers[index];
+        button.firstElementChild.className = "dot " + router.state;
+        button.setAttribute("aria-pressed", String(router === active));
+        button.setAttribute("aria-label", router.alias + ", " + router.transport.toLowerCase());
+      });
+      views.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.view === surface)));
+      get("chat").hidden = surface !== "chat";
+      get("app").hidden = surface !== "app";
+
+      const router = active;
+      const online = router.state !== "quiet";
+      const running = router.phase === "running";
+      const ranked = router.phase === "complete" || router.phase === "applying" || router.phase === "applied";
+      const health = online ? router.healthy + " из " + router.pool.length + " доступны" : "Нет свежих данных";
+      get("freshness").textContent = "Снимок " + router.age;
+      get("transport").textContent = router.transport;
+      get("transport").className = online ? "good" : "quiet";
+      get("engine").textContent = router.engine;
+      get("health").textContent = health;
+      get("health").className = router.state;
+      get("pool-count").textContent = (online ? "" : "Последний снимок · ") + router.pool.length + " узла";
+      get("pool").textContent = router.pool.join(" · ");
+      get("native-selected").textContent = router.selected ? "Выбран Xray: " + router.selected : "Текущий выбор Xray неизвестен";
+      get("test-progress").hidden = !running;
+      get("test-progress").value = router.progress || 0;
+      startButtons.forEach(button => { button.disabled = !online || running || router.phase === "applying"; });
+      previewButtons.forEach(button => { button.hidden = router.phase !== "complete"; });
+      get("results").hidden = !ranked;
+      get("results-body").replaceChildren();
+      if (ranked) {
+        for (const sample of router.samples) {
+          const row = get("results-body").insertRow();
+          sample.forEach(value => { row.insertCell().textContent = value ?? "—"; });
+        }
+      }
+      let testState = "Тест запустится на роутере. Изменения пула требуют подтверждения.";
+      if (!online) testState = "Тест недоступен, пока роутер вне связи.";
+      if (running) testState = "Измеряем узлы · " + router.progress + " из " + router.samples.length;
+      if (router.phase === "complete") {
+        const measured = router.samples.filter(sample => sample[1] !== null).length;
+        testState = "Замеры получены для " + measured + " из " + router.samples.length +
+          " проверенных узлов. Рекомендация · " + recommendation(router).join(" · ");
+      }
+      if (router.phase === "applying") testState = "Применяем пул и проверяем состояние Xray…";
+      if (router.phase === "applied") testState = "Применение проверено. Активный пул обновлён.";
+      get("test-state").textContent = testState;
+
+      let message = router.alias + "\nTelegram · " + router.transport.toLowerCase() +
+        "\nДоступность узлов · " + health.toLowerCase() + "\nСнимок " + router.age;
+      if (chatMode === "pool") message = router.alias + "\n" + (online ? "Активный пул" : "Последний известный пул") + "\n" + router.pool.join(" · ");
+      if (chatMode === "test") message = router.alias + "\n" + testState;
+      get("chat-message").textContent = message;
+    }
+
+    function recommendation(router) {
+      return router.samples.filter(sample => sample[1] !== null).slice(0, 3).map(sample => sample[0]);
+    }
+
+    function confirmAction(command) {
+      const router = active;
+      const apply = command === "preview";
+      pending = { router, command };
+      get("confirmation-title").textContent = apply ? "Применить пул · " + router.alias : "Запустить тест · " + router.alias;
+      get("confirmation-body").textContent = apply
+        ? "Текущий пул: " + router.pool.join(", ") + ". Новый пул: " + recommendation(router).join(", ") +
+          ". Применение может кратковременно прервать соединение."
+        : "Роутер проверит до " + router.samples.length + " узлов. Во время замеров нагрузка на канал может вырасти.";
+      get("confirmation-action").textContent = apply ? "Применить пул" : "Запустить тест";
+      dialog.returnValue = "";
+      dialog.showModal();
+    }
+
+    function runTest(router) {
+      router.phase = "running";
+      router.progress = 0;
+      const timer = setInterval(() => {
+        router.progress++;
+        if (router.progress >= router.samples.length) {
+          clearInterval(timer);
+          router.phase = "complete";
+        }
+        if (active === router) render();
+      }, 460);
+    }
+
+    function applyPool(router) {
+      router.phase = "applying";
+      setTimeout(() => {
+        router.pool = recommendation(router);
+        router.healthy = router.pool.length;
+        router.selected = router.pool[0];
+        router.state = "good";
+        router.age = "только что";
+        router.phase = "applied";
+        if (active === router) render();
+      }, 900);
+    }
+
+    document.addEventListener("click", event => {
+      const button = event.target.closest("button[data-view], button[data-command]");
+      if (!button || button.disabled) return;
+      if (button.dataset.view) {
+        surface = button.dataset.view;
+        render();
+        return;
+      }
+      const command = button.dataset.command;
+      if (command === "start" || command === "preview") {
+        confirmAction(command);
+        return;
+      }
+      chatMode = command;
+      render();
+    });
+
+    dialog.addEventListener("close", () => {
+      const action = pending;
+      pending = null;
+      if (!action || dialog.returnValue !== "confirm") return;
+      chatMode = "test";
+      if (action.command === "preview") {
+        applyPool(action.router);
+      } else {
+        runTest(action.router);
+      }
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>

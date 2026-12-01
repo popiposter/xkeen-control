@@ -114,34 +114,42 @@ func safeDirectory(path string, create bool) bool {
 	return err == nil && protected(info, true)
 }
 
-func readAuthority(path string) (authority, string) {
+func readProtectedAuthority(path string) ([]byte, string) {
 	dir := filepath.Dir(path)
 	if !safeDirectory(dir, false) {
 		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-			return authority{}, "unconfigured"
+			return nil, "unconfigured"
 		}
-		return authority{}, "unavailable"
+		return nil, "unavailable"
 	}
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return authority{}, "unconfigured"
+		return nil, "unconfigured"
 	}
 	if err != nil || !protected(info, false) || info.Size() > MaxAuthorityBytes {
-		return authority{}, "unavailable"
+		return nil, "unavailable"
 	}
 	file, err := openAuthority(path)
 	if err != nil {
-		return authority{}, "unavailable"
+		return nil, "unavailable"
 	}
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(info, opened) || !protected(opened, false) || opened.Size() > MaxAuthorityBytes || opened.Size() != info.Size() || !opened.ModTime().Equal(info.ModTime()) {
-		return authority{}, "unavailable"
+		return nil, "unavailable"
 	}
 	data, err := io.ReadAll(io.LimitReader(file, MaxAuthorityBytes+1))
 	after, statErr := os.Lstat(path)
 	if err != nil || statErr != nil || !os.SameFile(opened, after) || after.Size() != opened.Size() || !after.ModTime().Equal(opened.ModTime()) || !protected(after, false) || !safeDirectory(dir, false) {
-		return authority{}, "unavailable"
+		return nil, "unavailable"
+	}
+	return data, "configured"
+}
+
+func readAuthority(path string) (authority, string) {
+	data, state := readProtectedAuthority(path)
+	if state != "configured" {
+		return authority{}, state
 	}
 	var object map[string]json.RawMessage
 	if json.Unmarshal(data, &object) != nil {
@@ -164,6 +172,14 @@ func readAuthority(path string) (authority, string) {
 }
 
 func writeAuthority(path string, value authority) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return Error("authority-unavailable")
+	}
+	return writeProtectedAuthority(path, data)
+}
+
+func writeProtectedAuthority(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if !safeDirectory(dir, true) {
 		return Error("authority-unavailable")
@@ -173,10 +189,6 @@ func writeAuthority(path string, value authority) error {
 			return Error("authority-unavailable")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return Error("authority-unavailable")
-	}
-	data, err := json.Marshal(value)
-	if err != nil {
 		return Error("authority-unavailable")
 	}
 	file, err := os.CreateTemp(dir, ".notifications-*")

@@ -69,10 +69,13 @@ type botUpdate struct {
 			Bot bool  `json:"is_bot"`
 		} `json:"from"`
 		Chat struct {
-			ID int64 `json:"id"`
+			ID   int64  `json:"id"`
+			Type string `json:"type"`
 		} `json:"chat"`
 		Forward    json.RawMessage `json:"forward_origin"`
 		SenderChat json.RawMessage `json:"sender_chat"`
+		ViaBot     json.RawMessage `json:"via_bot"`
+		EditDate   int64           `json:"edit_date"`
 	} `json:"message"`
 }
 

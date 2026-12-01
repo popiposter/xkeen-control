@@ -164,20 +164,38 @@ func (t *telegram) sendFormatted(parent context.Context, value authority, messag
 	if !validCredentials(value.BotToken, value.ChatID) || len(message) == 0 || len(message) > limit {
 		return Error("provider-rejected")
 	}
-	ctx, cancel := context.WithTimeout(parent, requestTimeout)
-	defer cancel()
-	payload := struct {
-		ChatID    string `json:"chat_id"`
-		Text      string `json:"text"`
-		ParseMode string `json:"parse_mode,omitempty"`
-	}{ChatID: value.ChatID, Text: message}
+	payload := telegramMessage{ChatID: value.ChatID, Text: message}
 	if formatted {
 		payload.ParseMode = "HTML"
 	}
-	data, _ := json.Marshal(payload)
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+telegramAddress+"/bot"+value.BotToken+"/sendMessage", bytes.NewReader(data))
+	_, err := t.postMessage(parent, value.BotToken, payload)
+	return err
+}
+
+type telegramMessage struct {
+	ChatID    any    `json:"chat_id"`
+	Text      string `json:"text"`
+	ParseMode string `json:"parse_mode,omitempty"`
+}
+
+type telegramSendReply struct {
+	OK         bool `json:"ok"`
+	Parameters struct {
+		RetryAfter int64 `json:"retry_after"`
+	} `json:"parameters"`
+}
+
+func (t *telegram) postMessage(parent context.Context, botToken string, payload telegramMessage) (telegramSendReply, error) {
+	var result telegramSendReply
+	ctx, cancel := context.WithTimeout(parent, requestTimeout)
+	defer cancel()
+	data, err := json.Marshal(payload)
 	if err != nil {
-		return Error("transport-failed")
+		return result, Error("provider-rejected")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+telegramAddress+"/bot"+botToken+"/sendMessage", bytes.NewReader(data))
+	if err != nil {
+		return result, Error("transport-failed")
 	}
 	request.Header.Set("Content-Type", "application/json")
 	response, err := t.http(ctx).Do(request)
@@ -185,30 +203,30 @@ func (t *telegram) sendFormatted(parent context.Context, value authority, messag
 		// Do not return url.Error: its URL contains the secret bot token.
 		var safe Error
 		if errors.As(err, &safe) {
-			return safe
+			return result, safe
 		}
 		var timeout net.Error
 		if ctx.Err() != nil || (errors.As(err, &timeout) && timeout.Timeout()) {
-			return Error("timeout")
+			return result, Error("timeout")
 		}
-		return Error("transport-failed")
+		return result, Error("transport-failed")
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil {
 		if ctx.Err() != nil {
-			return Error("timeout")
+			return result, Error("timeout")
 		}
-		return Error("transport-failed")
+		return result, Error("transport-failed")
 	}
-	if len(body) > maxResponseBytes || response.StatusCode != http.StatusOK {
-		return Error("provider-rejected")
+	if len(body) > maxResponseBytes || json.Unmarshal(body, &result) != nil {
+		return telegramSendReply{}, Error("provider-rejected")
 	}
-	var result struct {
-		OK bool `json:"ok"`
+	if response.StatusCode != http.StatusTooManyRequests {
+		result.Parameters.RetryAfter = 0
 	}
-	if json.Unmarshal(body, &result) != nil || !result.OK {
-		return Error("provider-rejected")
+	if response.StatusCode != http.StatusOK || !result.OK {
+		return result, Error("provider-rejected")
 	}
-	return nil
+	return result, nil
 }

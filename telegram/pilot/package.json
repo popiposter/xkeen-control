@@ -1,0 +1,11 @@
+{
+  "name": "xkeen-telegram-pilot",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "configure": "node configure.js",
+    "agent": "node agent.js",
+    "test": "node --disable-warning=ExperimentalWarning --test"
+  }
+}

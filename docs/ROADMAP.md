@@ -210,11 +210,16 @@ by panel bootstrap; competing external writers need inspection before Apply.
 | Task | Current boundary | Prerequisite |
 | --- | --- | --- |
 | [#133 LAN routing/DNS/failover](https://github.com/popiposter/xkeen-control/issues/133) | Development/native DNS and a separate stopped-Xray DNS test passed; wider client/failure behavior remains NOTRUN. Signed0.4.0 installation is not claimed. | Independent client path and bounded authorized baseline/rollback |
-| [#134 real Telegram](https://github.com/popiposter/xkeen-control/issues/134) | Source/disabled-bot acceptance passed; real bot exchange NOTRUN | Operator token/user/chat and message authorization |
+| [#134 real Telegram](https://github.com/popiposter/xkeen-control/issues/134) | Private status command and reply passed on the development branch. [PR #137](https://github.com/popiposter/xkeen-control/pull/137) remains Draft. | Source review and separately scoped acceptance for other live commands |
 | [#135 second-router transfer](https://github.com/popiposter/xkeen-control/issues/135) | Same-router encrypted export/validated Preview/Cancel passed; A→B Stage/Apply NOTRUN | Second supported router |
 | [#148 guided fresh setup hardware](https://github.com/popiposter/xkeen-control/issues/148) | Source/release/signature verification PASS; actual fresh provisioning, independent HOME/LAN/IPv6 and failure/interruption acceptance NOTRUN | Explicitly authorized supported fresh destination; do not reset the current router |
 
 No new native admission protocol, panel restart supervisor, component updater or legacy takeover is planned. #80/#81 are superseded rather than retrospectively completed. [#4](https://github.com/popiposter/xkeen-control/issues/4) is the live evidence ledger, not an unfinished component-manager feature. [#1](https://github.com/popiposter/xkeen-control/issues/1) tracks current product direction.
+
+[#255 Telegram fleet control](https://github.com/popiposter/xkeen-control/issues/255)
+proposes a Serverless operator bot and Mini App. The first gate is a private
+bot-to-bot round trip with separate test bots, followed by read-only observation
+of two routers. See the [architecture plan](../plan/architecture-telegram-fleet-v1.md).
 
 ## How to use plans
 
