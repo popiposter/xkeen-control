@@ -2,6 +2,35 @@
 
 ## Current release
 
+Signed stable [v0.4.30](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.30)
+was published on 2026-12-01 from independently reviewed
+[PR #258](https://github.com/popiposter/xkeen-control/pull/258) and exact merged
+source `7f5e4559ce3af86a3cafd410e8e826c2b13eb4cf`, tree
+`c6b2f06d3df8bf3a65f0aca9de8ba56f3c5cd5bd`, source epoch `1796127589`.
+Local FULL passed on the reviewed PR HEAD
+`a25c261451807ddbf4514aa2113e8e6d882ac10a`, which has the same tree.
+
+Protected [run #46645096908](https://github.com/popiposter/xkeen-control/actions/runs/46645096908)
+passed hosted qualification and signed publication. Ten fresh public downloads
+passed both pinned-key signatures, both signed asset inventories and all nine
+checksums. Static ARM64 and MIPS soft-float checks passed. The published MIPS
+binary reported the exact stable version and source under emulation.
+
+| Binary | Bytes | SHA256 |
+| --- | ---: | --- |
+| linux/arm64 | 16,711,840 | `e27a9538f0e6a542b9a984e70321fd75b3140de56f045279a276ce8c5b1eaba8` |
+| linux/mipsle soft-float | 19,267,775 | `bf1e4b43357d4348ef5635dd563f06940cbdcf5125795c7baed3af7f899e84de` |
+
+On 2026-12-01, KN1811 reached `installed-verified` with the published ARM64
+hash. The running Xray process, native configuration, node registry and fleet
+authority matched the pre-update snapshot. The fleet agent established the
+runtime Bot API rule and delivered two fresh read-only snapshots. The
+authenticated Mini App showed KN1811 online with Xray running and all six pool
+nodes available. [#255](https://github.com/popiposter/xkeen-control/issues/255)
+tracks the second physical router and the separately bounded measure-only run.
+
+## Historical stable 0.4.29
+
 Signed stable [v0.4.29](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.29)
 was published on 2026-12-01 from independently reviewed
 [PR #256](https://github.com/popiposter/xkeen-control/pull/256) and exact merged
