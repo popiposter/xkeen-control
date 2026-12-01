@@ -3,6 +3,14 @@ import { projectedQuality, validQuality, validQualityEpoch } from "./quality.js"
 
 const prefix = "xkeen-fleet-v1:";
 const poolStates = ["unavailable", "resolved", "degraded", "frozen"];
+const displayName = /^[\p{L}\p{M}\p{N}\p{So} #().\[\]_+·–—-]+$/u;
+const unsafeName = /[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{8,}|[a-z0-9_+=-]{24,}|proxy-node-/i;
+
+function safeDisplayName(value) {
+  return typeof value === "string" && value.length <= 72 && value === value.trim() &&
+    displayName.test(value.replaceAll("bit/s", "bits").replaceAll("бит/с", "bits")) && !unsafeName.test(value) &&
+    encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, "x").length <= 72;
+}
 
 export function validRouterId(value) {
   return typeof value === "string" && value.trim() === value && /^[a-z0-9][a-z0-9-]{2,23}$/.test(value);
@@ -15,7 +23,7 @@ function exactFields(value, fields) {
 
 function parseSnapshot(message, pairing, now) {
   if (!privateMessage(message, pairing.agentBotId, true, now) || typeof message.text !== "string" ||
-      message.text.length > 1024 || !message.text.startsWith(prefix)) return null;
+      message.text.length > 2048 || !message.text.startsWith(prefix)) return null;
   const raw = message.text.slice(prefix.length);
   let value;
   try {
@@ -33,16 +41,20 @@ function parseSnapshot(message, pairing, now) {
       !poolStates.includes(value.poolState) || !Array.isArray(value.pool) || value.pool.length > 6 ||
       (value.poolState === "unavailable") !== (value.pool.length === 0) ||
       !Number.isInteger(value.selected) || value.selected < 0 || value.selected > value.pool.length) return null;
+  // Both runtimes encode the closed DTO without whitespace or arbitrary text.
+  // Round-tripping it rejects duplicate keys before optional fields are stripped.
+  if (JSON.stringify(value) !== raw) return null;
   for (const member of value.pool) {
-    const rtt = Object.hasOwn(member ?? {}, "rttMs");
-    if (!exactFields(member, rtt ? ["state", "rttMs"] : ["state"]) ||
+    const fields = ["state"];
+    for (const key of ["rttMs", "name", "countryCode"]) if (Object.hasOwn(member ?? {}, key)) fields.push(key);
+    if (!exactFields(member, fields) ||
         !["up", "down", "unobserved"].includes(member.state) ||
         (!value.observatory && member.state !== "unobserved") ||
-        (rtt && (member.state !== "up" || !validId(member.rttMs) || member.rttMs > 60_000))) return null;
+        (fields.includes("rttMs") && (member.state !== "up" || !validId(member.rttMs) || member.rttMs > 60_000))) return null;
+    if (fields.includes("name") && !safeDisplayName(member.name)) delete member.name;
+    if (fields.includes("countryCode") && (typeof member.countryCode !== "string" || !/^[A-Z]{2}$/.test(member.countryCode))) delete member.countryCode;
   }
-  // Both runtimes encode the closed DTO without whitespace or arbitrary text.
-  // Round-tripping it rejects duplicate keys before persistence.
-  return JSON.stringify(value) === raw ? value : null;
+  return value;
 }
 
 export function fleetStore(db, pairings = []) {

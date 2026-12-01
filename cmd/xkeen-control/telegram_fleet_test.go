@@ -8,6 +8,7 @@ import (
 
 	"github.com/popiposter/xkeen-control/internal/c1"
 	"github.com/popiposter/xkeen-control/internal/nativequality"
+	"github.com/popiposter/xkeen-control/internal/nodes"
 	"github.com/popiposter/xkeen-control/internal/xrayapi"
 )
 
@@ -45,16 +46,25 @@ func TestTelegramFleetProjectionUsesFreshPoolObservationsOnly(t *testing.T) {
 			{Tag: "proxy-external", Alive: true, DelayMS: 1, LastTry: now},
 		},
 	}
-	got := telegramFleetObservation(false, native, []string{"proxy-internal", "proxy-stale", "proxy-down"}, "resolved", now)
+	public := map[string]nodes.ReportIdentity{
+		"proxy-internal": {Name: "Frankfurt 10 Gbit/s", CountryCode: "DE"},
+		"proxy-stale":    {Name: "Berlin 10 Mbit/ſ", CountryCode: "FI"},
+		"proxy-down":     {Name: "URL https://edge.example"},
+	}
+	got := telegramFleetObservation(false, native, []string{"proxy-internal", "proxy-stale", "proxy-down"}, "resolved", now, public)
 	if !got.XrayRunning || !got.Observatory || got.Selected != 1 || got.Pool[0].RTTMS != 42 ||
 		got.Pool[0].State != "up" || got.Pool[1].State != "unobserved" || got.Pool[2].State != "down" {
 		t.Fatalf("unexpected pool observation: %+v", got)
 	}
 	wire, _ := json.Marshal(got)
-	if strings.Contains(string(wire), "proxy-") || strings.Contains(string(wire), "fixture-private") {
+	if got.Pool[0].Name != "Frankfurt 10 Gbit/s" || got.Pool[0].CountryCode != "DE" || got.Pool[1].Name != "" ||
+		got.Pool[1].CountryCode != "FI" || got.Pool[2].Name != "" {
+		t.Fatalf("unexpected public node identities: %+v", got.Pool)
+	}
+	if strings.Contains(string(wire), "proxy-") || strings.Contains(string(wire), "fixture-private") || strings.Contains(string(wire), "edge.example") {
 		t.Fatal("wire observation carries local metadata")
 	}
-	got = telegramFleetObservation(false, native, make([]string, 7), "resolved", now)
+	got = telegramFleetObservation(false, native, make([]string, 7), "resolved", now, nil)
 	if got.PoolState != "unavailable" || len(got.Pool) != 0 || got.Selected != 0 {
 		t.Fatalf("ambiguous pool was exposed: %+v", got)
 	}

@@ -2,9 +2,12 @@ package main
 
 import (
 	"math"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/popiposter/xkeen-control/internal/nativequality"
+	"github.com/popiposter/xkeen-control/internal/nodes"
 	"github.com/popiposter/xkeen-control/internal/notifications"
 	"github.com/popiposter/xkeen-control/internal/xrayapi"
 )
@@ -58,7 +61,10 @@ func safeFleetRate(bytesPerSecond float64) float64 {
 	return math.Round(mbps*10) / 10
 }
 
-func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []string, state string, now time.Time) notifications.FleetObservation {
+var fleetDisplayName = regexp.MustCompile(`^[\pL\pM\pN\pSo #().\[\]_+·–—-]+$`)
+var fleetRateUnit = strings.NewReplacer("bit/s", "bits", "бит/с", "bits")
+
+func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []string, state string, now time.Time, identities map[string]nodes.ReportIdentity) notifications.FleetObservation {
 	observation := notifications.FleetObservation{
 		XrayRunning: running || native.APIReachable,
 		Observatory: native.ObservatoryReachable,
@@ -80,6 +86,11 @@ func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []stri
 	}
 	for i, tag := range tags {
 		member := notifications.FleetMember{State: "unobserved"}
+		identity := identities[tag]
+		member.CountryCode = identity.CountryCode
+		if len(identity.Name) <= 72 && fleetDisplayName.MatchString(fleetRateUnit.Replace(identity.Name)) {
+			member.Name = identity.Name
+		}
 		if native.ObservatoryReachable {
 			for _, health := range native.OutboundHealth {
 				if health.Tag != tag || health.LastTry.IsZero() || health.LastTry.After(now) ||

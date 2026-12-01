@@ -14,7 +14,7 @@ import (
 const FleetAuthorityPath = "/opt/etc/xkeen-control/secrets/telegram-fleet.json"
 const fleetPrefix = "xkeen-fleet-v1:"
 const FleetMaxPool = 6
-const fleetLimit = 1024
+const fleetLimit = 2048
 
 var fleetID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,23}$`)
 
@@ -68,12 +68,14 @@ func readFleetAuthority(path string) (fleetAuthority, bool) {
 }
 
 type FleetMember struct {
-	State string `json:"state"`
-	RTTMS int64  `json:"rttMs,omitempty"`
+	State       string `json:"state"`
+	RTTMS       int64  `json:"rttMs,omitempty"`
+	Name        string `json:"name,omitempty"`
+	CountryCode string `json:"countryCode,omitempty"`
 }
 
 // FleetObservation has a closed wire projection. The configured pool order
-// supplies the local node numbers. Tags and private endpoint data stay on-box.
+// supplies the displayed order. Tags and private endpoint data stay on-box.
 type FleetObservation struct {
 	XrayRunning bool          `json:"xrayRunning"`
 	Observatory bool          `json:"observatory"`

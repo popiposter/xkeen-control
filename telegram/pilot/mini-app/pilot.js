@@ -10,6 +10,7 @@ const qualityResults = document.getElementById("quality-results");
 const recommendation = document.getElementById("quality-recommendation");
 const startQuality = document.getElementById("start-quality");
 const confirmation = document.getElementById("quality-confirm");
+const countries = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["ru"], { type: "region", fallback: "none" }) : null;
 let currentRequest;
 let routers = [];
 let targetRouter;
@@ -24,6 +25,58 @@ const labels = {
   unknown: "Telegram не подтвердил отправку. Обновите статус, чтобы проверить, дошёл ли ответ.",
   verified: "Ответ агента получен. Связь между ботами подтверждена в обе стороны."
 };
+
+function nodeElement(tag, className, value) {
+  const element = document.createElement(tag);
+  element.className = className;
+  if (value !== undefined) element.textContent = value;
+  return element;
+}
+
+function showPool(members, selected) {
+  const list = document.getElementById("pool");
+  const health = document.getElementById("pool-health");
+  const highestLatency = Math.max(0, ...members.map(member => member.rttMs ?? 0));
+  document.getElementById("pool-metric").hidden = !highestLatency;
+  list.replaceChildren();
+  health.replaceChildren();
+  const states = { up: "доступен", down: "недоступен", unobserved: "нет свежей пробы" };
+
+  members.forEach((member, index) => {
+    const segment = document.createElement("span");
+    segment.dataset.state = member.state;
+    health.append(segment);
+
+    const row = nodeElement("li", "node-row");
+    const content = nodeElement("div", "node-description");
+    const metadata = nodeElement("div", "node-meta");
+    const country = member.countryCode && (countries?.of(member.countryCode) ?? member.countryCode);
+    if (country) metadata.append(nodeElement("span", "node-country", country));
+    const state = nodeElement("span", "node-state", states[member.state]);
+    state.dataset.state = member.state;
+    metadata.append(state);
+    if (selected === index + 1) {
+      row.dataset.selected = "true";
+      metadata.append(nodeElement("span", "node-picked", "Выбран Xray"));
+    }
+    content.append(nodeElement("span", "node-name", member.name || `Узел ${index + 1}`), metadata);
+    row.append(content);
+
+    const metric = nodeElement("div", "node-latency");
+    if (member.rttMs) {
+      metric.append(nodeElement("span", "latency-value", `${member.rttMs} мс`));
+      const track = nodeElement("span", "latency-track");
+      track.setAttribute("aria-hidden", "true");
+      const bar = nodeElement("span", "latency-bar");
+      bar.dataset.level = member.rttMs >= 800 ? "high" : member.rttMs >= 350 ? "elevated" : "normal";
+      bar.style.setProperty("--length", `${member.rttMs * 100 / highestLatency}%`);
+      track.append(bar);
+      metric.append(track);
+    }
+    row.append(metric);
+    list.append(row);
+  });
+}
 
 function showQuality(router) {
   qualityPanel.hidden = !router?.qualityEnabled;
@@ -93,7 +146,6 @@ function showRouter() {
   const router = routers.find(router => router.routerId === choice.value);
   const connection = document.getElementById("connection");
   const xray = document.getElementById("xray");
-  const pool = document.getElementById("pool");
   const summary = document.getElementById("pool-summary");
   const state = {
     awaiting: "Первый снимок ещё не получен",
@@ -103,6 +155,7 @@ function showRouter() {
   };
   const observed = router?.observedAt;
   connection.textContent = state[router?.connection] ?? "Состояние неизвестно";
+  connection.dataset.state = router?.connection ?? "awaiting";
   xray.textContent = observed ? (router.xrayRunning ? "Работает" : "Процесс не обнаружен") : "Нет данных";
   if (observed && router.connection !== "online") xray.textContent += " на момент снимка";
   time.hidden = !observed;
@@ -119,16 +172,7 @@ function showRouter() {
   if (router?.poolState === "frozen") summary.textContent += " · снимок на начало проверки";
   if (router?.poolState === "degraded") summary.textContent += " · часть пула недоступна";
   if (observed && router.connection !== "online") summary.textContent += " · последние известные данные";
-  pool.replaceChildren();
-  const memberStatus = { up: "доступен", down: "недоступен", unobserved: "нет свежей пробы" };
-  members.forEach((member, index) => {
-    const node = document.createElement("li");
-    const number = index + 1;
-    node.textContent = `Узел ${number} · ${memberStatus[member.state]}`;
-    if (member.rttMs) node.textContent += ` · ${member.rttMs} мс`;
-    if (router.selected === number) node.textContent += " · выбран Xray";
-    pool.append(node);
-  });
+  showPool(members, router?.selected);
   showQuality(router);
 }
 
@@ -193,6 +237,15 @@ function load() {
     }
   });
 }
+
+function syncTheme() {
+  const clientTheme = webApp?.colorScheme;
+  document.documentElement.dataset.theme = clientTheme === "dark" || clientTheme === "light"
+    ? clientTheme : window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+syncTheme();
+webApp?.onEvent?.("themeChanged", syncTheme);
 
 if (!webApp?.initData || typeof webApp.Serverless?.call !== "function") {
   status.textContent = "Откройте приложение из личного меню пилотного бота в актуальном клиенте Telegram.";

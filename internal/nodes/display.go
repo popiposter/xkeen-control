@@ -176,8 +176,8 @@ func ReportLabel(node PublicNode, position int) string {
 			break
 		}
 	}
-	name := safeName(node.Name, "Imported node")
-	if genericNodeName.MatchString(name) || unsafeReportName.MatchString(name) || node.Address != "" && strings.Contains(strings.ToLower(name), strings.ToLower(node.Address)) {
+	name := reportDisplayName(node.Name, node.Address)
+	if name == "" {
 		label := fmt.Sprintf("Node %d", position)
 		if found {
 			return hint.flag + " " + hint.name + " · " + label
@@ -186,6 +186,14 @@ func ReportLabel(node PublicNode, position int) string {
 	}
 	if found && !containsFlag(name) {
 		return hint.flag + " " + name
+	}
+	return name
+}
+
+func reportDisplayName(value, address string) string {
+	name := safeName(value, "")
+	if genericNodeName.MatchString(name) || unsafeReportName.MatchString(name) || address != "" && strings.Contains(strings.ToLower(name), strings.ToLower(address)) {
+		return ""
 	}
 	return name
 }
