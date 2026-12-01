@@ -4,13 +4,13 @@ This is the current sequencing/status authority. Issues contain detailed task co
 
 ## Current state (2026-12-01)
 
-Signed stable [v0.4.29](RELEASES.md) is published from independently reviewed
-source `8776f212e7c26454828da0c3ba5281f372f1d617` and installed-verified on
+Signed stable [v0.4.30](RELEASES.md) is published from independently reviewed
+source `7f5e4559ce3af86a3cafd410e8e826c2b13eb4cf` and installed-verified on
 KN1811. [#255](https://github.com/popiposter/xkeen-control/issues/255) delivers
 opt-in Telegram fleet monitoring and measure-only quality comparisons in the
-private Mini App. The test-bot exchange passed. KN1811 paired in read-only mode
-and the Mini App is awaiting its first snapshot. The router's Telegram Bot API
-path, the second physical router and the Mini App measurement remain open.
+private Mini App. KN1811 delivered two fresh read-only snapshots through the
+restored Telegram route. The Mini App showed Xray running and six available
+pool nodes. The second physical router and the Mini App measurement remain open.
 
 ### Most recent subscription qualification (2026-11-29)
 
@@ -228,8 +228,9 @@ No new native admission protocol, panel restart supervisor, component updater or
 
 [#255 Telegram fleet control](https://github.com/popiposter/xkeen-control/issues/255)
 has shipped a Serverless operator bot and Mini App in v0.4.29. The private
-bot-to-bot round trip passed on separate test bots. Two-router read-only
-observation precedes the bounded Mini App measurement. See the
+bot-to-bot round trip passed on separate test bots. KN1811 read-only snapshots
+passed with v0.4.30. Two-router read-only observation precedes the bounded
+Mini App measurement. See the
 [architecture plan](../plan/architecture-telegram-fleet-v1.md).
 
 ## How to use plans
