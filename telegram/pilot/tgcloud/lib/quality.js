@@ -3,6 +3,10 @@ import { validId } from "./protocol.js";
 const requestTTL = 120;
 const prefix = "xkeen-quality-v1:";
 
+export function validQualityEpoch(epoch) {
+  return typeof epoch === "string" && epoch.length === 32 && /^[a-f0-9]{32}$/.test(epoch);
+}
+
 export function validQuality(value, observedAt) {
   const expected = ["issuedAt", "state", "eligible", "probed", "measured", "candidates"];
   if (value && Object.hasOwn(value, "finishedAt")) {
@@ -24,7 +28,8 @@ export function validQuality(value, observedAt) {
 }
 
 export function projectedQuality(snapshot, request, now) {
-  if (!snapshot.qualityEnabled || !request) return undefined;
+  if (!snapshot.qualityEnabled || !validQualityEpoch(snapshot.qualityEpoch) || !request) return undefined;
+  if (request.epoch !== snapshot.qualityEpoch) return { issuedAt: request.issued_at, state: "unknown" };
   if (snapshot.quality?.issuedAt === request.issued_at) return snapshot.quality;
   return {
     issuedAt: request.issued_at,
@@ -35,17 +40,19 @@ export function projectedQuality(snapshot, request, now) {
 export async function requestQuality(db, api, pairings, view, routerId, now) {
   const slot = pairings.findIndex(pairing => pairing.routerId === routerId);
   const router = view.find(router => router.routerId === routerId);
-  if (slot < 0 || !router?.qualityEnabled || router.connection !== "online" || !router.xrayRunning) {
+  if (slot < 0 || !router?.qualityEnabled || !validQualityEpoch(router.qualityEpoch) ||
+      router.connection !== "online" || !router.xrayRunning) {
     return { state: "unavailable" };
   }
   if (["requested", "rtt", "speed"].includes(router.quality?.state)) return { state: "busy" };
   const pair = pairings[slot];
-  const params = { ":slot": slot + 1, ":router": routerId, ":agent": pair.agentBotId, ":issued": now };
+  const epoch = router.qualityEpoch;
+  const params = { ":slot": slot + 1, ":router": routerId, ":agent": pair.agentBotId, ":issued": now, ":epoch": epoch };
   const { rowsAffected } = await db.run(
-    `INSERT INTO fleet_request (slot, router_id, agent_id, issued_at, state)
-     VALUES (:slot, :router, :agent, :issued, 'claimed')
+    `INSERT INTO fleet_request (slot, router_id, agent_id, issued_at, epoch, state)
+     VALUES (:slot, :router, :agent, :issued, :epoch, 'claimed')
      ON CONFLICT(slot) DO UPDATE SET router_id = excluded.router_id, agent_id = excluded.agent_id,
-       issued_at = excluded.issued_at, state = 'claimed'
+       issued_at = excluded.issued_at, epoch = excluded.epoch, state = 'claimed'
      WHERE fleet_request.issued_at <= excluded.issued_at - 120`,
     params
   );
@@ -54,14 +61,14 @@ export async function requestQuality(db, api, pairings, view, routerId, now) {
   let state = "sent";
   try {
     const sent = await api.sendMessage({ chat_id: pair.agentBotId,
-      text: prefix + JSON.stringify({ routerId, issuedAt: now }) });
+      text: prefix + JSON.stringify({ routerId, issuedAt: now, epoch }) });
     if (sent.chat?.type !== "private" || sent.chat.id !== pair.agentBotId) state = "unknown";
   } catch {
     state = "unknown";
   }
   await db.run(
     `UPDATE fleet_request SET state = :state
-     WHERE slot = :slot AND router_id = :router AND agent_id = :agent AND issued_at = :issued`,
+     WHERE slot = :slot AND router_id = :router AND agent_id = :agent AND issued_at = :issued AND epoch = :epoch`,
     { ...params, ":state": state }
   );
   return { state: state === "sent" ? "requested" : state, issuedAt: now };

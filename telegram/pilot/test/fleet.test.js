@@ -6,6 +6,7 @@ import { fleetKeyboard, fleetStore, routerSummary } from "../tgcloud/lib/fleet.j
 import { requestQuality } from "../tgcloud/lib/quality.js";
 
 const now = 1_800_000_000;
+const epoch = "0123456789abcdef0123456789abcdef";
 const home = { routerId: "home-test", agentBotId: 103, alias: "Дом" };
 const remote = { routerId: "remote-test", agentBotId: 104, alias: "Дача" };
 
@@ -28,7 +29,8 @@ function fixture(t) {
     router_id TEXT NOT NULL, agent_id INTEGER NOT NULL, observed_at INTEGER NOT NULL,
     received_at INTEGER NOT NULL, message_id INTEGER NOT NULL, body TEXT NOT NULL)`);
   sqlite.exec(`CREATE TABLE fleet_request (slot INTEGER PRIMARY KEY,
-    router_id TEXT NOT NULL, agent_id INTEGER NOT NULL, issued_at INTEGER NOT NULL, state TEXT NOT NULL)`);
+    router_id TEXT NOT NULL, agent_id INTEGER NOT NULL, issued_at INTEGER NOT NULL,
+    epoch TEXT NOT NULL DEFAULT '', state TEXT NOT NULL)`);
   const db = {
     run(sql, params) { return { rowsAffected: sqlite.prepare(sql).run(params).changes }; },
     all(sql) { return sqlite.prepare(sql).all(); }
@@ -81,7 +83,7 @@ test("configuration binds each alias, router ID and peer once", () => {
 
 test("start is single-use per pair and only its matching agent result is shown", async t => {
   const { db, fleet } = fixture(t);
-  await fleet.receive(message(home, { qualityEnabled: true }), now);
+  await fleet.receive(message(home, { qualityEnabled: true, qualityEpoch: epoch }), now);
   await fleet.receive(message(remote), now);
   const initial = await fleet.list(now);
   const sent = [];
@@ -97,23 +99,26 @@ test("start is single-use per pair and only its matching agent result is shown",
   assert.deepEqual(requests.map(request => request.state).sort(), ["busy", "requested"]);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].chat_id, home.agentBotId);
-  assert.equal(sent[0].text, 'xkeen-quality-v1:{"routerId":"home-test","issuedAt":1800000000}');
+  assert.equal(sent[0].text, 'xkeen-quality-v1:{"routerId":"home-test","issuedAt":1800000000,"epoch":"' + epoch + '"}');
   assert.equal((await fleet.list(now))[0].quality.state, "requested");
 
   const result = { issuedAt: now - 1, state: "completed", eligible: 4, probed: 4, measured: 2,
     candidates: [{ rttMs: 42, downloadMbps: 75.5, uploadMbps: 12 }] };
-  await fleet.receive(message(home, { qualityEnabled: true, quality: result }, now + 61, 43), now + 61);
+  await fleet.receive(message(home, { qualityEnabled: true, qualityEpoch: epoch, quality: result }, now + 61, 43), now + 61);
   assert.equal((await fleet.list(now + 61))[0].quality.state, "requested");
-  await fleet.receive(message(home, { qualityEnabled: true, quality: { ...result, issuedAt: now, finishedAt: now + 90 } }, now + 122, 44), now + 122);
+  await fleet.receive(message(home, { qualityEnabled: true, qualityEpoch: epoch,
+    quality: { ...result, issuedAt: now, finishedAt: now + 90 } }, now + 122, 44), now + 122);
   const completed = (await fleet.list(now + 122))[0].quality;
   assert.equal(completed.candidates[0].downloadMbps, 75.5);
   assert.equal(completed.finishedAt, now + 90);
   assert.equal((await fleet.list(now + 122))[1].quality, undefined);
+  await fleet.receive(message(home, { qualityEnabled: true, qualityEpoch: "a".repeat(32) }, now + 183, 45), now + 183);
+  assert.equal((await fleet.list(now + 183))[0].quality.state, "unknown");
 });
 
 test("an ambiguous delivery is exposed without a second send", async t => {
   const { db, fleet } = fixture(t);
-  await fleet.receive(message(home, { qualityEnabled: true }), now);
+  await fleet.receive(message(home, { qualityEnabled: true, qualityEpoch: epoch }), now);
   const view = await fleet.list(now);
   let attempts = 0;
   const api = { async sendMessage() { attempts++; throw new Error("transport"); } };

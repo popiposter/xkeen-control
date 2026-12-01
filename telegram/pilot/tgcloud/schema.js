@@ -26,5 +26,6 @@ export const fleetRequest = table("fleet_request", {
   routerId: text("router_id").notNull(),
   agentId: integer("agent_id").notNull(),
   issuedAt: integer("issued_at").notNull(),
+  epoch: text("epoch").notNull().default(""),
   state: text("state").notNull()
 });

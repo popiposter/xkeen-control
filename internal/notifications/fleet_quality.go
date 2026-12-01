@@ -2,14 +2,19 @@ package notifications
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
 
 const fleetQualityPrefix = "xkeen-quality-v1:"
 const fleetQualityTTL = 120
+
+var fleetQualityEpoch = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 type FleetQualityCandidate struct {
 	RTTMS        int64   `json:"rttMs,omitempty"`
@@ -35,11 +40,13 @@ type FleetQualityHooks struct {
 type fleetQualityRequest struct {
 	RouterID string `json:"routerId"`
 	IssuedAt int64  `json:"issuedAt"`
+	Epoch    string `json:"epoch"`
 }
 
 type fleetQualityReceipt struct {
-	fleetQualityRequest
-	OperatorBotID int64 `json:"operatorBotId"`
+	RouterID      string `json:"routerId"`
+	IssuedAt      int64  `json:"issuedAt"`
+	OperatorBotID int64  `json:"operatorBotId"`
 }
 
 type fleetReviewer struct {
@@ -50,7 +57,7 @@ type fleetReviewer struct {
 	state      string
 	lastUpdate time.Time
 	result     *FleetQuality
-	listening  bool
+	epoch      string
 }
 
 func parseFleetQualityRequest(update botUpdate, value fleetAuthority, now int64) (fleetQualityRequest, bool) {
@@ -64,10 +71,10 @@ func parseFleetQualityRequest(update botUpdate, value fleetAuthority, now int64)
 		return request, false
 	}
 	body := []byte(strings.TrimPrefix(msg.Text, fleetQualityPrefix))
-	if _, err := DecodeObject(body, "routerId", "issuedAt"); err != nil {
+	if _, err := DecodeObject(body, "routerId", "issuedAt", "epoch"); err != nil {
 		return request, false
 	}
-	if json.Unmarshal(body, &request) != nil || request.RouterID != value.RouterID ||
+	if json.Unmarshal(body, &request) != nil || request.RouterID != value.RouterID || !fleetQualityEpoch.MatchString(request.Epoch) ||
 		request.IssuedAt < now-fleetQualityTTL || request.IssuedAt > now+5 || request.IssuedAt > msg.Date+5 {
 		return fleetQualityRequest{}, false
 	}
@@ -93,27 +100,27 @@ func readFleetQualityReceipt(path string) (fleetQualityReceipt, bool) {
 	return receipt, true
 }
 
-func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fleetAuthority, transport *telegram, hooks FleetQualityHooks) (bool, *FleetQuality) {
+func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fleetAuthority, transport *telegram, hooks FleetQualityHooks) (string, *FleetQuality) {
 	if !value.AllowQuality || hooks.Start == nil || hooks.Read == nil {
 		*r = fleetReviewer{}
-		return false, nil
+		return "", nil
 	}
 	// The separate agent must not compete with the installed command receiver.
 	legacy, state := readAuthority(filepath.Join(filepath.Dir(authorityPath), "notifications.json"))
 	if state == "unavailable" || legacy.BotToken == value.BotToken {
 		*r = fleetReviewer{}
-		return false, nil
+		return "", nil
 	}
 	path := filepath.Join(filepath.Dir(authorityPath), "telegram-fleet-quality.json")
 	receipt, ok := readFleetQualityReceipt(path)
 	if !ok {
 		*r = fleetReviewer{}
-		return false, nil
+		return "", nil
 	}
 	if r.pair != value || r.receipt != receipt {
 		*r = fleetReviewer{pair: value, receipt: receipt}
 	}
-	if !r.listening {
+	if r.epoch == "" {
 		r.offset = -1
 	} else if time.Since(r.lastUpdate) > 4*time.Minute {
 		r.offset = 0
@@ -121,13 +128,17 @@ func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fl
 	pollCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	updates, err := transport.updates(pollCtx, authority{BotToken: value.BotToken}, r.offset, true)
 	cancel()
-	if err != nil && !r.listening {
-		return false, nil
+	if err != nil && r.epoch == "" {
+		return "", nil
 	}
 	if err == nil {
-		draining := !r.listening
+		draining := r.epoch == ""
 		if draining {
-			r.listening = true
+			var epoch [16]byte
+			if _, err := rand.Read(epoch[:]); err != nil {
+				return "", nil
+			}
+			r.epoch = hex.EncodeToString(epoch[:])
 			r.offset = 0
 			r.lastUpdate = time.Now()
 		}
@@ -141,7 +152,7 @@ func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fl
 			if draining {
 				continue
 			}
-			if candidate, ok := parseFleetQualityRequest(update, value, time.Now().Unix()); ok &&
+			if candidate, ok := parseFleetQualityRequest(update, value, time.Now().Unix()); ok && candidate.Epoch == r.epoch &&
 				candidate.IssuedAt > r.receipt.IssuedAt && candidate.IssuedAt > request.IssuedAt {
 				request = candidate
 			}
@@ -151,10 +162,10 @@ func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fl
 		}
 	}
 	if r.receipt.IssuedAt == 0 || r.receipt.RouterID != value.RouterID || r.receipt.OperatorBotID != value.OperatorBotID {
-		return true, nil
+		return r.epoch, nil
 	}
 	if r.result != nil {
-		return true, r.result
+		return r.epoch, r.result
 	}
 	if r.generation != 0 {
 		result := hooks.Read(r.generation)
@@ -162,16 +173,19 @@ func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fl
 		if result.State != "rtt" && result.State != "speed" {
 			r.result = &result
 		}
-		return true, &result
+		return r.epoch, &result
 	}
 	state = r.state
 	if state == "" {
 		state = "unknown"
 	}
-	return true, &FleetQuality{IssuedAt: r.receipt.IssuedAt, State: state, Candidates: []FleetQualityCandidate{}}
+	return r.epoch, &FleetQuality{IssuedAt: r.receipt.IssuedAt, State: state, Candidates: []FleetQualityCandidate{}}
 }
 
 func (r *fleetReviewer) admit(ctx context.Context, authorityPath, receiptPath string, value fleetAuthority, request fleetQualityRequest, hooks FleetQualityHooks) {
+	if r.epoch == "" || request.Epoch != r.epoch {
+		return
+	}
 	unlock, err := lockQualityReceipt(receiptPath + ".lock")
 	if err != nil {
 		return
@@ -185,7 +199,7 @@ func (r *fleetReviewer) admit(ctx context.Context, authorityPath, receiptPath st
 	if !ok || request.IssuedAt-receipt.IssuedAt < fleetQualityTTL || request.IssuedAt < time.Now().Unix()-fleetQualityTTL {
 		return
 	}
-	receipt = fleetQualityReceipt{fleetQualityRequest: request, OperatorBotID: value.OperatorBotID}
+	receipt = fleetQualityReceipt{RouterID: request.RouterID, IssuedAt: request.IssuedAt, OperatorBotID: value.OperatorBotID}
 	data, _ := json.Marshal(receipt)
 	if writeProtectedAuthority(receiptPath, data) != nil {
 		return

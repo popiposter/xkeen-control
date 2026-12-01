@@ -87,6 +87,7 @@ type fleetSnapshot struct {
 	ObservedAt int64  `json:"observedAt"`
 	FleetObservation
 	QualityEnabled bool          `json:"qualityEnabled,omitempty"`
+	QualityEpoch   string        `json:"qualityEpoch,omitempty"`
 	Quality        *FleetQuality `json:"quality,omitempty"`
 }
 
@@ -119,10 +120,10 @@ func runFleet(ctx context.Context, path string, t *telegram, observe func(contex
 		if !ok || ctx.Err() != nil {
 			return
 		}
-		qualityEnabled, review := reviewer.poll(ctx, path, value, t, quality)
+		qualityEpoch, review := reviewer.poll(ctx, path, value, t, quality)
 		readCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 		snapshot := fleetSnapshot{RouterID: value.RouterID, ObservedAt: time.Now().Unix(), FleetObservation: observe(readCtx),
-			QualityEnabled: qualityEnabled, Quality: review}
+			QualityEnabled: qualityEpoch != "", QualityEpoch: qualityEpoch, Quality: review}
 		cancel()
 		retry := t.sendFleet(ctx, value, snapshot)
 		next := time.Minute + jitter

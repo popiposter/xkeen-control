@@ -1,5 +1,5 @@
 import { fresh, privateMessage, validId } from "./protocol.js";
-import { projectedQuality, validQuality } from "./quality.js";
+import { projectedQuality, validQuality, validQualityEpoch } from "./quality.js";
 
 const prefix = "xkeen-fleet-v1:";
 const poolStates = ["unavailable", "resolved", "degraded", "frozen"];
@@ -25,6 +25,7 @@ function parseSnapshot(message, pairing, now) {
   }
   const fields = ["routerId", "observedAt", "xrayRunning", "observatory", "poolState", "pool", "selected"];
   if (value?.qualityEnabled === true) fields.push("qualityEnabled");
+  if (value?.qualityEnabled === true && validQualityEpoch(value.qualityEpoch)) fields.push("qualityEpoch");
   if (value?.qualityEnabled === true && validQuality(value.quality, value.observedAt)) fields.push("quality");
   if (!exactFields(value, fields) ||
       value.routerId !== pairing.routerId || !fresh(value.observedAt, now) || value.observedAt > message.date + 5 ||
@@ -86,6 +87,7 @@ export function fleetStore(db, pairings = []) {
         const request = requests.find(request => request.slot === row.slot && request.agent_id === row.agent_id &&
           request.router_id === row.router_id);
         return { ...snapshot, ...detail, connection, receivedAt: row.received_at,
+          qualityEnabled: snapshot.qualityEnabled === true && validQualityEpoch(snapshot.qualityEpoch),
           quality: projectedQuality(snapshot, request, now) };
       });
     }
