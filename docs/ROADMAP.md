@@ -2,7 +2,17 @@
 
 This is the current sequencing/status authority. Issues contain detailed task contracts; historical milestone logs are [archived](archive/README.md).
 
-## Current state (2026-11-29)
+## Current state (2026-12-01)
+
+Signed stable [v0.4.29](RELEASES.md) is published from independently reviewed
+source `8776f212e7c26454828da0c3ba5281f372f1d617` and installed-verified on
+KN1811. [#255](https://github.com/popiposter/xkeen-control/issues/255) delivers
+opt-in Telegram fleet monitoring and measure-only quality comparisons in the
+private Mini App. The test-bot exchange passed. KN1811 paired in read-only mode
+and the Mini App is awaiting its first snapshot. The router's Telegram Bot API
+path, the second physical router and the Mini App measurement remain open.
+
+### Most recent subscription qualification (2026-11-29)
 
 Signed stable [v0.4.28](RELEASES.md) is published from independently reviewed
 source `bb2b9ca8a7f3b0900c080511f8585af3bc85552f` and installed-verified on
@@ -217,9 +227,10 @@ by panel bootstrap; competing external writers need inspection before Apply.
 No new native admission protocol, panel restart supervisor, component updater or legacy takeover is planned. #80/#81 are superseded rather than retrospectively completed. [#4](https://github.com/popiposter/xkeen-control/issues/4) is the live evidence ledger, not an unfinished component-manager feature. [#1](https://github.com/popiposter/xkeen-control/issues/1) tracks current product direction.
 
 [#255 Telegram fleet control](https://github.com/popiposter/xkeen-control/issues/255)
-proposes a Serverless operator bot and Mini App. The first gate is a private
-bot-to-bot round trip with separate test bots, followed by read-only observation
-of two routers. See the [architecture plan](../plan/architecture-telegram-fleet-v1.md).
+has shipped a Serverless operator bot and Mini App in v0.4.29. The private
+bot-to-bot round trip passed on separate test bots. Two-router read-only
+observation precedes the bounded Mini App measurement. See the
+[architecture plan](../plan/architecture-telegram-fleet-v1.md).
 
 ## How to use plans
 

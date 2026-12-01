@@ -2,6 +2,35 @@
 
 ## Current release
 
+Signed stable [v0.4.29](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.29)
+was published on 2026-12-01 from independently reviewed
+[PR #256](https://github.com/popiposter/xkeen-control/pull/256) and exact merged
+source `8776f212e7c26454828da0c3ba5281f372f1d617`, tree
+`800e63e0264d85b0a1ae96db059f7f0ae79a37d0`, source epoch `1796124303`.
+Local FULL passed on the reviewed PR HEAD
+`e46710c5c2f8a8efb0df78d81f1f0bf93b7fa4b9`, which has the same tree.
+
+Protected [run #46636322151](https://github.com/popiposter/xkeen-control/actions/runs/46636322151)
+passed hosted qualification and signed publication. Ten fresh public downloads
+passed both pinned-key signatures, both signed asset inventories and all nine
+checksums. Static ARM64 and MIPS soft-float checks passed. The published MIPS
+binary reported the exact stable version and source under emulation.
+
+| Binary | Bytes | SHA256 |
+| --- | ---: | --- |
+| linux/arm64 | 16,711,840 | `f798ee9f155a2bd1fd04c4d8b9317a4fea7061f4f47e8d0d463ea831ac4ea8f3` |
+| linux/mipsle soft-float | 19,267,775 | `0bf8c2abc7c6306a9ab876d8bfad480d08fe3e8ffc95ea71131d93ab214dd4e5` |
+
+On 2026-12-01, KN1811 reached `installed-verified` with the published ARM64
+hash. The running Xray process, native configuration and private node registry
+matched the pre-update snapshot. The Telegram Mini App opened with the KN1811
+pairing and showed that it was awaiting the first snapshot. Telegram Bot API
+requests from the router timed out on both the direct path and the existing
+local Xray proxy. [#255](https://github.com/popiposter/xkeen-control/issues/255)
+tracks two-router monitoring and the separately bounded measure-only test.
+
+## Historical stable 0.4.28
+
 Signed stable [v0.4.28](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.28)
 was published on 2026-11-28 from independently reviewed
 [PR #253](https://github.com/popiposter/xkeen-control/pull/253) and exact merged
