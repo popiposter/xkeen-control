@@ -2,7 +2,9 @@ package nodes
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // ReportIdentity contains only the optional presentation fields used outside
@@ -11,6 +13,8 @@ type ReportIdentity struct {
 	Name        string
 	CountryCode string
 }
+
+var reportOrdinal = regexp.MustCompile(`#[0-9]+`)
 
 func (m *Manager) ReportIdentities(tags []string) (map[string]ReportIdentity, error) {
 	registry, err := m.current()
@@ -49,43 +53,57 @@ func (r Registry) reportIdentities(tags []string) map[string]ReportIdentity {
 	return result
 }
 
-func containsReportPrivateValue(name string, privateValues map[string]struct{}) bool {
+func containsReportPrivateValue(name string, privateValues map[string]bool) bool {
 	if name == "" {
 		return false
 	}
 	name = strings.ToLower(name)
-	for value := range privateValues {
-		if strings.Contains(name, value) {
+	for value, wholeToken := range privateValues {
+		if !wholeToken && strings.Contains(name, value) {
+			return true
+		}
+	}
+	// An ordinal such as #1 is one display token. A route component such as
+	// /s or format=1 need not suppress unrelated words or numbered names.
+	for word := range exactHintWords(reportOrdinal.ReplaceAllString(name, " ")) {
+		if privateValues[word] {
 			return true
 		}
 	}
 	return false
 }
 
-func reportPrivateValues(registry Registry) (map[string]struct{}, bool) {
-	values := make(map[string]struct{})
-	collect := func(parts ...string) {
+func reportPrivateValues(registry Registry) (map[string]bool, bool) {
+	values := make(map[string]bool)
+	add := func(route bool, parts ...string) {
 		for _, part := range parts {
-			if part = strings.TrimSpace(part); part != "" {
-				values[strings.ToLower(part)] = struct{}{}
+			part = strings.ToLower(strings.TrimSpace(part))
+			if part == "" {
+				continue
+			}
+			wholeToken := route && utf8.RuneCountInString(part) == 1
+			if existing, seen := values[part]; !seen || existing {
+				values[part] = wholeToken
 			}
 		}
 	}
+	collectIdentity := func(parts ...string) { add(false, parts...) }
+	collectRoute := func(parts ...string) { add(true, parts...) }
 	for _, node := range registry.Nodes {
 		profile := node.VLESS
-		collect(node.ID, node.OutboundTag, node.SourceKey, node.Source.SubscriptionID, profile.Host, profile.ServerName,
+		collectIdentity(node.ID, node.OutboundTag, node.SourceKey, node.Source.SubscriptionID, profile.Host, profile.ServerName,
 			profile.HostHeader, profile.Authority, profile.UUID, profile.PublicKey, profile.ShortID, profile.ServiceName)
-		collect(reportRouteSegments(profile.ServiceName)...)
+		collectRoute(reportRouteSegments(profile.ServiceName)...)
 		for _, source := range []string{profile.Path, profile.SpiderX} {
-			if !collectReportRoute(source, false, collect) {
+			if !collectReportRoute(source, false, collectIdentity, collectRoute) {
 				return nil, false
 			}
 		}
 	}
 	for _, subscription := range registry.Subscriptions {
-		collect(subscription.ID)
+		collectIdentity(subscription.ID)
 		for _, source := range []string{subscription.URL, subscription.FallbackURL} {
-			if !collectReportRoute(source, true, collect) {
+			if !collectReportRoute(source, true, collectIdentity, collectRoute) {
 				return nil, false
 			}
 		}
@@ -93,7 +111,7 @@ func reportPrivateValues(registry Registry) (map[string]struct{}, bool) {
 	return values, true
 }
 
-func collectReportRoute(source string, requireHost bool, collect func(...string)) bool {
+func collectReportRoute(source string, requireHost bool, collectIdentity, collectRoute func(...string)) bool {
 	if source == "" {
 		return true
 	}
@@ -105,17 +123,17 @@ func collectReportRoute(source string, requireHost bool, collect func(...string)
 	if err != nil {
 		return false
 	}
-	collect(parsed.Hostname())
-	collect(reportRouteSegments(parsed.Path)...)
-	collect(reportRouteSegments(parsed.Fragment)...)
+	collectIdentity(parsed.Hostname())
+	collectRoute(reportRouteSegments(parsed.Path)...)
+	collectRoute(reportRouteSegments(parsed.Fragment)...)
 	for key, values := range query {
-		collect(key)
-		collect(values...)
+		collectRoute(key)
+		collectRoute(values...)
 	}
 	// Retain the literal spelling too. Query decoding changes '+' to a space.
 	for _, field := range strings.Split(parsed.RawQuery, "&") {
 		key, value, _ := strings.Cut(field, "=")
-		collect(key, value)
+		collectRoute(key, value)
 	}
 	return true
 }

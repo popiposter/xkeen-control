@@ -73,3 +73,20 @@ func TestReportIdentitiesProtectPrivateTransportRouteComponents(t *testing.T) {
 		})
 	}
 }
+
+func TestReportIdentitiesPreserveNamesWithSingleCharacterRouteComponents(t *testing.T) {
+	registry := Registry{
+		Nodes: []Node{
+			{ID: "fixture-one", OutboundTag: "first", Name: "Amsterdam #1"},
+			{ID: "fixture-two", OutboundTag: "second", Name: "Stockholm #2", VLESS: VLESS{Path: "/a"}},
+			{ID: "fixture-three", OutboundTag: "third", Name: "Edge #s"},
+			{ID: "fixture-four", OutboundTag: "fourth", Name: "Edge 1"},
+		},
+		Subscriptions: []Subscription{{URL: "https://sub.fixture.test/s/list?format=1"}},
+	}
+	got := registry.reportIdentities([]string{"first", "second", "third", "fourth"})
+	if got["first"].Name != "Amsterdam #1" || got["second"].Name != "Stockholm #2" ||
+		got["third"].Name != "" || got["fourth"].Name != "" {
+		t.Fatalf("expected bounded token matching for short routes, got %+v", got)
+	}
+}
