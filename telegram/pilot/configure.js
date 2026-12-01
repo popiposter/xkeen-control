@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { validId } from "./tgcloud/lib/protocol.js";
 
@@ -22,14 +22,27 @@ export async function readConfig() {
   return { operatorUserId, operatorBotId, operatorUsername, agentBotId, agentUsername, appUrl };
 }
 
+export async function writeCloudConfig(config, root = new URL("./", import.meta.url)) {
+  const moduleSource = "export default " + JSON.stringify(config, null, 2) + "\n";
+  const legacyPath = new URL("tgcloud/lib/config.local.js", root);
+  const legacy = await readFile(legacyPath, "utf8").catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (legacy !== null && legacy !== moduleSource) throw new Error("modified-legacy-config");
+
+  await writeFile(new URL("tgcloud/lib/config.js", root), moduleSource);
+  if (legacy !== null) await unlink(legacyPath);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const config = await readConfig();
-    await writeFile(new URL("./tgcloud/lib/config.local.js", import.meta.url),
-      "export default " + JSON.stringify(config, null, 2) + "\n");
+    await writeCloudConfig(await readConfig());
     console.log("Локальная конфигурация пилота готова.");
-  } catch {
-    console.error("Проверьте pilot.config.json по примеру. В конфигурации допустимы только ID, usernames и URL Mini App.");
+  } catch (error) {
+    console.error(error.message === "modified-legacy-config"
+      ? "Старая конфигурация tgcloud/lib/config.local.js отличается от pilot.config.json. Вынесите старый файл из tgcloud и повторите запуск."
+      : "Проверьте pilot.config.json по примеру. В конфигурации допустимы только ID, usernames и URL Mini App.");
     process.exitCode = 1;
   }
 }

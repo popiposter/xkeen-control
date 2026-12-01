@@ -1,4 +1,8 @@
-param([switch]$AgentOnly)
+[CmdletBinding(DefaultParameterSetName = 'Prepare')]
+param(
+    [Parameter(ParameterSetName = 'Resume')][switch]$Resume,
+    [Parameter(ParameterSetName = 'AgentOnly')][switch]$AgentOnly
+)
 
 $ErrorActionPreference = 'Stop'
 
@@ -22,12 +26,22 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     $env:XKEEN_PILOT_AGENT_TOKEN = Read-Host -MaskInput 'Bot API token тестового агента'
     if (-not $AgentOnly) {
-        $env:XKEEN_PILOT_OPERATOR_BOT_TOKEN = Read-Host -MaskInput 'Bot API token тестового операторского бота'
+        if ($Resume) {
+            Invoke-PilotStep 'node' @('agent.js', '--check')
+        } else {
+            $env:XKEEN_PILOT_OPERATOR_BOT_TOKEN = Read-Host -MaskInput 'Bot API token тестового операторского бота'
+        }
         $env:TGCLOUD_TOKEN = Read-Host -MaskInput 'Serverless access token того же операторского бота'
 
-        Invoke-PilotStep 'node' @('agent.js', '--prepare')
+        if (-not $Resume) {
+            Invoke-PilotStep 'node' @('agent.js', '--prepare')
+        }
         Invoke-PilotStep 'node' @('configure.js')
         $config = Get-Content -Raw -LiteralPath './pilot.config.json' | ConvertFrom-Json
+        if ($env:TGCLOUD_TOKEN -cnotmatch '^(app[1-9]\d*):\S+$' -or
+            $config.appUrl -cne "https://$($Matches[1]).tgcloud.ai/") {
+            throw 'Этот Serverless access token не совпадает с сохранённой привязкой пилота.'
+        }
         $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         $context = '{initData:{user:{id:' + $config.operatorUserId + '},auth_date:' + $now + '}}'
         $agentForRun = $env:XKEEN_PILOT_AGENT_TOKEN

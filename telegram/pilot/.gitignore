@@ -2,3 +2,4 @@
 node_modules/
 pilot.config.json
 tgcloud/lib/config.local.js
+tgcloud/lib/config.js

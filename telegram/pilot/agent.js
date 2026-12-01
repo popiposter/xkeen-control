@@ -121,12 +121,7 @@ async function prepare(call, me) {
   console.log("Пара тестовых ботов и оператор сохранены в локальной конфигурации.");
 }
 
-async function runAgent(call, me) {
-  const config = await readConfig();
-  if (me.id !== config.agentBotId || "@" + me.username.toLowerCase() !== config.agentUsername.toLowerCase()) {
-    throw new ProviderError("agent-identity");
-  }
-
+async function runAgent(call, config) {
   const { result, offset } = await findMessage(call, (message, now) => agentReply(message, config.operatorBotId, now), () => {
     console.log("Агент слушает 120 секунд. В личном чате " + config.operatorUsername +
       " отправьте /start и нажмите «Проверить связь».");
@@ -148,7 +143,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (process.argv[2] === "--prepare") {
       await prepare(call, me);
     } else {
-      await runAgent(call, me);
+      const config = await readConfig();
+      if (me.id !== config.agentBotId || "@" + me.username.toLowerCase() !== config.agentUsername.toLowerCase()) {
+        throw new ProviderError("agent-identity");
+      }
+      if (process.argv[2] === "--check") {
+        console.log("Сохранённая привязка тестового агента подтверждена.");
+      } else {
+        await runAgent(call, config);
+      }
     }
   } catch (error) {
     const code = error instanceof ProviderError ? error.message : "local-config";
