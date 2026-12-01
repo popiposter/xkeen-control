@@ -104,8 +104,10 @@ test("start is single-use per pair and only its matching agent result is shown",
     candidates: [{ rttMs: 42, downloadMbps: 75.5, uploadMbps: 12 }] };
   await fleet.receive(message(home, { qualityEnabled: true, quality: result }, now + 61, 43), now + 61);
   assert.equal((await fleet.list(now + 61))[0].quality.state, "requested");
-  await fleet.receive(message(home, { qualityEnabled: true, quality: { ...result, issuedAt: now } }, now + 122, 44), now + 122);
-  assert.equal((await fleet.list(now + 122))[0].quality.candidates[0].downloadMbps, 75.5);
+  await fleet.receive(message(home, { qualityEnabled: true, quality: { ...result, issuedAt: now, finishedAt: now + 90 } }, now + 122, 44), now + 122);
+  const completed = (await fleet.list(now + 122))[0].quality;
+  assert.equal(completed.candidates[0].downloadMbps, 75.5);
+  assert.equal(completed.finishedAt, now + 90);
   assert.equal((await fleet.list(now + 122))[1].quality, undefined);
 });
 

@@ -57,11 +57,11 @@ func (s *Service) startReview(parent context.Context, trigger string, manual boo
 // for an explicit Stage. A manual test is refused while the nightly window
 // runs, because the window restarts Xray around it.
 func (s *Service) startReviewDone(parent context.Context, trigger string, manual bool) (chan struct{}, error) {
-	done, _, err := s.startTrackedReview(parent, trigger, manual)
+	done, _, err := s.startTrackedReview(parent, trigger, manual, false)
 	return done, err
 }
 
-func (s *Service) startTrackedReview(parent context.Context, trigger string, manual bool) (chan struct{}, uint64, error) {
+func (s *Service) startTrackedReview(parent context.Context, trigger string, manual, track bool) (chan struct{}, uint64, error) {
 	if s.Editor == nil || s.Lease == nil || s.Reader == nil || s.Nodes == nil || s.Measurement == nil || s.Resources == nil {
 		return nil, 0, ErrUnavailable
 	}
@@ -170,6 +170,9 @@ func (s *Service) startTrackedReview(parent context.Context, trigger string, man
 	s.status = Status{State: "running", Digest: w.Digest, Generation: s.status.Generation + 1, PoolCount: len(pool), ActivePoolCount: len(activePool), ActivePool: append([]string(nil), activePool...), OrphanedPool: append([]string(nil), orphans...), ActivePoolState: "frozen-at-review", EligibleCount: plan.TotalEligible, TotalEligible: plan.TotalEligible, LatencyLimitMS: criteria.maxRTT, LatencySource: criteria.latencySource, ReviewTrigger: trigger, ReviewPhase: "rtt", ManualSample: manual, Progress: c1.AdaptivePerformanceStatus{State: "running"}, AppliedState: "not-attempted"}
 	observeNativeSelection(&s.status, snapshot, now)
 	frozen := c1.AdaptiveGeneration{NativeQuality: true, Generation: s.status.Generation, StartedAt: now, CurrentTarget: snapshot.Balancer.NativeSelected}
+	if track {
+		s.trackedGeneration, s.trackedResult = frozen.Generation, nil
+	}
 	go s.runSweep(job, cancelJob, done, frozen, plan, w.Digest, quotaPath, quotaUnlock, manual)
 	return done, frozen.Generation, nil
 }
@@ -307,6 +310,7 @@ func (s *Service) runSweep(ctx context.Context, cancel context.CancelFunc, done 
 		s.status.State = "deferred"
 		s.status.ReviewReason = reason
 		s.status.Progress = c1.AdaptivePerformanceStatus{State: "deferred"}
+		s.retainTrackedResultLocked()
 		// A closed probe gate is retried before the next probe is admitted, so
 		// it needs no inspection flag of its own.
 		s.cancel = nil
@@ -518,6 +522,7 @@ func (s *Service) runSweep(ctx context.Context, cancel context.CancelFunc, done 
 			s.status.State = "failed"
 		}
 	}
+	s.retainTrackedResultLocked()
 	inspection := s.status.InspectionRequired
 	// A completed automatic review that applied or kept its measured pool ends
 	// a provisional recovery pool's label.

@@ -44,6 +44,9 @@ func telegramFleetQuality(status nativequality.Status, generation uint64) notifi
 	case "failed", "deferred", "cancelled":
 		result.State = "failed"
 	}
+	if (result.State == "completed" || result.State == "failed") && !status.Progress.CompletedAt.IsZero() {
+		result.FinishedAt = status.Progress.CompletedAt.Unix()
+	}
 	return result
 }
 

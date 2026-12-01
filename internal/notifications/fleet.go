@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"hash/fnv"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,10 +25,15 @@ type fleetAuthority struct {
 	OperatorBotID int64  `json:"operatorBotId"`
 	RouterID      string `json:"routerId"`
 	AllowQuality  bool   `json:"allowQualityTest,omitempty"`
+	modifiedAt    int64
 }
 
 func readFleetAuthority(path string) (fleetAuthority, bool) {
 	var value fleetAuthority
+	before, err := os.Lstat(path)
+	if err != nil {
+		return value, false
+	}
 	data, state := readProtectedAuthority(path)
 	if state != "configured" {
 		return value, false
@@ -53,6 +59,11 @@ func readFleetAuthority(path string) (fleetAuthority, bool) {
 	if err != nil || number >= 1<<52 || number == value.OperatorBotID {
 		return fleetAuthority{}, false
 	}
+	after, err := os.Lstat(path)
+	if err != nil || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		return fleetAuthority{}, false
+	}
+	value.modifiedAt = after.ModTime().UnixNano()
 	return value, true
 }
 

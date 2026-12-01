@@ -5,6 +5,11 @@ const prefix = "xkeen-quality-v1:";
 
 export function validQuality(value, observedAt) {
   const expected = ["issuedAt", "state", "eligible", "probed", "measured", "candidates"];
+  if (value && Object.hasOwn(value, "finishedAt")) {
+    if (!["completed", "failed"].includes(value.state) || !validId(value.finishedAt) ||
+        value.finishedAt < value.issuedAt - 5 || value.finishedAt > observedAt + 5) return false;
+    expected.push("finishedAt");
+  }
   if (!value || typeof value !== "object" || Object.keys(value).length !== expected.length ||
       !expected.every(key => Object.hasOwn(value, key)) || !validId(value.issuedAt) ||
       value.issuedAt > observedAt + 5 || !["rtt", "speed", "completed", "failed", "refused", "unknown"].includes(value.state) ||

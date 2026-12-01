@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +27,10 @@ func TestFleetQualityPinsRequestAndPersistsBeforeDispatch(t *testing.T) {
 	data, _ := json.Marshal(pair)
 	if err := os.WriteFile(authorityPath, data, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	pair, configured := readFleetAuthority(authorityPath)
+	if !configured {
+		t.Fatal("paired authority unavailable")
 	}
 	wire := fmt.Sprintf(`{"update_id":10,"message":{"date":%d,"text":"xkeen-quality-v1:{\"routerId\":\"home-fixture\",\"issuedAt\":%d}","from":{"id":102,"is_bot":true},"chat":{"id":102,"type":"private"}}}`, now, now)
 	var update botUpdate
@@ -68,5 +74,60 @@ func TestFleetQualityPinsRequestAndPersistsBeforeDispatch(t *testing.T) {
 	restarted.admit(context.Background(), authorityPath, receiptPath, pair, request, hooks)
 	if starts != 1 || reviewer.generation != 43 || restarted.generation != 0 {
 		t.Fatal("a restored receipt replayed a diagnostic")
+	}
+}
+
+func TestFleetQualityDrainsRequestsOnActivationAndReactivation(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "fleet.json")
+	pair := fleetAuthority{
+		SchemaVersion: 1, Enabled: true, BotToken: "103:abcdefghijklmnopqrstuvwxyz",
+		OperatorBotID: 102, RouterID: "home-fixture", AllowQuality: true,
+	}
+	data, _ := json.Marshal(pair)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pair, _ = readFleetAuthority(path)
+	var offsets []int64
+	updateID := 40
+	transport := &telegram{client: &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		var query struct{ Offset int64 }
+		if err := json.NewDecoder(req.Body).Decode(&query); err != nil {
+			t.Fatal(err)
+		}
+		offsets = append(offsets, query.Offset)
+		now := time.Now().Unix()
+		wire := fmt.Sprintf(`{"ok":true,"result":[{"update_id":%d,"message":{"date":%d,"text":"xkeen-quality-v1:{\"routerId\":\"home-fixture\",\"issuedAt\":%d}","from":{"id":102,"is_bot":true},"chat":{"id":102,"type":"private"}}}]}`, updateID, now, now)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(wire))}, nil
+	})}}
+	starts := 0
+	hooks := FleetQualityHooks{
+		Start: func(context.Context) (uint64, error) { starts++; return 43, nil },
+		Read:  func(uint64) FleetQuality { return FleetQuality{State: "rtt"} },
+	}
+	var reviewer fleetReviewer
+	if enabled, _ := reviewer.poll(context.Background(), path, pair, transport, hooks); !enabled || starts != 0 {
+		t.Fatal("initial backlog was dispatched or the drained pairing stayed disabled")
+	}
+	pair.AllowQuality = false
+	if enabled, _ := reviewer.poll(context.Background(), path, pair, transport, hooks); enabled {
+		t.Fatal("disabled capability was advertised")
+	}
+	pair.AllowQuality = true
+	updateID++
+	if enabled, _ := reviewer.poll(context.Background(), path, pair, transport, hooks); !enabled || starts != 0 {
+		t.Fatal("revoked backlog was dispatched on reactivation")
+	}
+	updateID++
+	if enabled, quality := reviewer.poll(context.Background(), path, pair, transport, hooks); !enabled ||
+		starts != 1 || quality == nil || quality.State != "rtt" {
+		t.Fatal("fresh request was not dispatched after the drain")
+	}
+	if len(offsets) != 3 || offsets[0] != -1 || offsets[1] != -1 || offsets[2] != 42 {
+		t.Fatalf("unexpected Telegram offset sequence: %v", offsets)
 	}
 }

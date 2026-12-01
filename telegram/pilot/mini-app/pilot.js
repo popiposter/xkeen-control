@@ -44,6 +44,11 @@ function showQuality(router) {
     unknown: "Результат запуска неизвестен. Обновите статус перед повторной проверкой."
   };
   qualityStatus.textContent = labels[result?.state] ?? "Тест скорости запускается по запросу.";
+  if (result?.finishedAt) {
+    qualityStatus.textContent += " · результат замера от " + new Date(result.finishedAt * 1000).toLocaleString("ru-RU");
+  } else if (result?.state === "completed") {
+    qualityStatus.textContent += " · сохранённый результат без отметки времени";
+  }
   if (router.connection !== "online") qualityStatus.textContent += " · данные последнего снимка";
   if (dispatchNotice?.routerId === router.routerId) qualityStatus.textContent = dispatchNotice.message;
   result?.candidates?.forEach((candidate, index) => {

@@ -19,6 +19,7 @@ type FleetQualityCandidate struct {
 
 type FleetQuality struct {
 	IssuedAt   int64                   `json:"issuedAt"`
+	FinishedAt int64                   `json:"finishedAt,omitempty"`
 	State      string                  `json:"state"`
 	Eligible   int                     `json:"eligible"`
 	Probed     int                     `json:"probed"`
@@ -49,6 +50,7 @@ type fleetReviewer struct {
 	state      string
 	lastUpdate time.Time
 	result     *FleetQuality
+	listening  bool
 }
 
 func parseFleetQualityRequest(update botUpdate, value fleetAuthority, now int64) (fleetQualityRequest, bool) {
@@ -93,28 +95,42 @@ func readFleetQualityReceipt(path string) (fleetQualityReceipt, bool) {
 
 func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fleetAuthority, transport *telegram, hooks FleetQualityHooks) (bool, *FleetQuality) {
 	if !value.AllowQuality || hooks.Start == nil || hooks.Read == nil {
+		*r = fleetReviewer{}
 		return false, nil
 	}
 	// The separate agent must not compete with the installed command receiver.
 	legacy, state := readAuthority(filepath.Join(filepath.Dir(authorityPath), "notifications.json"))
 	if state == "unavailable" || legacy.BotToken == value.BotToken {
+		*r = fleetReviewer{}
 		return false, nil
 	}
 	path := filepath.Join(filepath.Dir(authorityPath), "telegram-fleet-quality.json")
 	receipt, ok := readFleetQualityReceipt(path)
 	if !ok {
+		*r = fleetReviewer{}
 		return false, nil
 	}
 	if r.pair != value || r.receipt != receipt {
 		*r = fleetReviewer{pair: value, receipt: receipt}
 	}
-	if time.Since(r.lastUpdate) > 4*time.Minute {
+	if !r.listening {
+		r.offset = -1
+	} else if time.Since(r.lastUpdate) > 4*time.Minute {
 		r.offset = 0
 	}
 	pollCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	updates, err := transport.updates(pollCtx, authority{BotToken: value.BotToken}, r.offset, true)
 	cancel()
+	if err != nil && !r.listening {
+		return false, nil
+	}
 	if err == nil {
+		draining := !r.listening
+		if draining {
+			r.listening = true
+			r.offset = 0
+			r.lastUpdate = time.Now()
+		}
 		var request fleetQualityRequest
 		for _, update := range updates {
 			if update.ID < r.offset || update.ID <= 0 || update.ID >= 1<<63-1 {
@@ -122,6 +138,9 @@ func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fl
 			}
 			r.offset = update.ID + 1
 			r.lastUpdate = time.Now()
+			if draining {
+				continue
+			}
 			if candidate, ok := parseFleetQualityRequest(update, value, time.Now().Unix()); ok &&
 				candidate.IssuedAt > r.receipt.IssuedAt && candidate.IssuedAt > request.IssuedAt {
 				request = candidate
