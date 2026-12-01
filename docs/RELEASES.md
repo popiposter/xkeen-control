@@ -2,6 +2,37 @@
 
 ## Current release
 
+Signed stable [v0.4.31](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.31)
+was published on 2026-12-01 from independently reviewed
+[PR #260](https://github.com/popiposter/xkeen-control/pull/260) and exact merged
+source `33db9bc196bccb290baab1301b8f6162a6d726da`, tree
+`b24113c09a756b73dc6493ba4e3f554d8d43610e`, source epoch `1796130407`.
+Local FULL passed on the reviewed PR HEAD
+`637be39365095cfd08c8906e6fd3d46fa0cc5852`, which has the same tree.
+
+Protected [run #46653330561](https://github.com/popiposter/xkeen-control/actions/runs/46653330561)
+passed hosted qualification and signed publication. Ten fresh public downloads
+passed both pinned-key signatures, both signed asset inventories and all nine
+checksums. Static ARM64 and MIPS soft-float checks passed. The published MIPS
+binary reported the exact stable version and source under emulation.
+
+| Binary | Bytes | SHA256 |
+| --- | ---: | --- |
+| linux/arm64 | 16,711,840 | `3de0b03e48d1033089d5d2531e1f1731f12b740ab9c3594107eb087d62c97e6c` |
+| linux/mipsle soft-float | 19,267,775 | `e6554fdeeb706cdbb3a2486809fc750936be40ce5a71ef3d7afdae04c3402b60` |
+
+The operator's Telegram project received the compatible snapshot handler and
+Mini App before the router update. Served assets match the reviewed files, and
+the authenticated Mini App displayed real pre-upgrade KN1811 health and latency.
+KN1811 reached `installed-verified` with the published ARM64 hash. The running
+Xray process, native configuration, node registry and fleet authority matched
+the pre-update snapshot. In a fresh read-only snapshot, the authenticated Mini
+App showed names, countries and latency for all six available nodes and
+highlighted the node selected by Xray. [#255](https://github.com/popiposter/xkeen-control/issues/255)
+tracks the second physical router and the separately bounded measure-only run.
+
+## Historical stable 0.4.30
+
 Signed stable [v0.4.30](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.30)
 was published on 2026-12-01 from independently reviewed
 [PR #258](https://github.com/popiposter/xkeen-control/pull/258) and exact merged
