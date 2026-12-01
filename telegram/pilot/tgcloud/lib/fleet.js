@@ -1,0 +1,100 @@
+import { fresh, privateMessage, validId } from "./protocol.js";
+
+const prefix = "xkeen-fleet-v1:";
+const poolStates = ["unavailable", "resolved", "degraded", "frozen"];
+
+export function validRouterId(value) {
+  return typeof value === "string" && value.trim() === value && /^[a-z0-9][a-z0-9-]{2,23}$/.test(value);
+}
+
+function exactFields(value, fields) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
+}
+
+function parseSnapshot(message, pairing, now) {
+  if (!privateMessage(message, pairing.agentBotId, true, now) || typeof message.text !== "string" ||
+      message.text.length > 1024 || !message.text.startsWith(prefix)) return null;
+  const raw = message.text.slice(prefix.length);
+  let value;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!exactFields(value, ["routerId", "observedAt", "xrayRunning", "observatory", "poolState", "pool", "selected"]) ||
+      value.routerId !== pairing.routerId || !fresh(value.observedAt, now) || value.observedAt > message.date + 5 ||
+      typeof value.xrayRunning !== "boolean" || typeof value.observatory !== "boolean" ||
+      !poolStates.includes(value.poolState) || !Array.isArray(value.pool) || value.pool.length > 6 ||
+      (value.poolState === "unavailable") !== (value.pool.length === 0) ||
+      !Number.isInteger(value.selected) || value.selected < 0 || value.selected > value.pool.length) return null;
+  for (const member of value.pool) {
+    const rtt = Object.hasOwn(member ?? {}, "rttMs");
+    if (!exactFields(member, rtt ? ["state", "rttMs"] : ["state"]) ||
+        !["up", "down", "unobserved"].includes(member.state) ||
+        (!value.observatory && member.state !== "unobserved") ||
+        (rtt && (member.state !== "up" || !validId(member.rttMs) || member.rttMs > 60_000))) return null;
+  }
+  // Both runtimes encode the closed DTO without whitespace or arbitrary text.
+  // Round-tripping it rejects duplicate keys before persistence.
+  return JSON.stringify(value) === raw ? value : null;
+}
+
+export function fleetStore(db, pairings = []) {
+  return {
+    async receive(message, now) {
+      const slot = pairings.findIndex(pairing => pairing.agentBotId === message?.from?.id);
+      if (slot < 0 || !validId(message.message_id)) return;
+      const pairing = pairings[slot];
+      const snapshot = parseSnapshot(message, pairing, now);
+      if (!snapshot) return;
+
+      await db.run(
+        `INSERT INTO fleet_snapshot (slot, router_id, agent_id, observed_at, received_at, message_id, body)
+         VALUES (:slot, :router, :agent, :observed, :received, :message, :body)
+         ON CONFLICT(slot) DO UPDATE SET router_id = excluded.router_id, agent_id = excluded.agent_id,
+           observed_at = excluded.observed_at, received_at = excluded.received_at,
+           message_id = excluded.message_id, body = excluded.body
+         WHERE fleet_snapshot.agent_id <> excluded.agent_id OR fleet_snapshot.router_id <> excluded.router_id
+           OR (fleet_snapshot.observed_at < excluded.observed_at
+             AND fleet_snapshot.message_id < excluded.message_id
+             AND fleet_snapshot.received_at <= excluded.received_at - 30)`,
+        { ":slot": slot + 1, ":router": pairing.routerId, ":agent": pairing.agentBotId,
+          ":observed": snapshot.observedAt, ":received": now, ":message": message.message_id,
+          ":body": JSON.stringify(snapshot) }
+      );
+    },
+
+    async list(now) {
+      if (pairings.length === 0) return [];
+      const rows = await db.all("SELECT * FROM fleet_snapshot WHERE slot BETWEEN 1 AND 8");
+      return pairings.map((pairing, index) => {
+        const row = rows.find(row => row.slot === index + 1 && row.router_id === pairing.routerId &&
+          row.agent_id === pairing.agentBotId);
+        const detail = { routerId: pairing.routerId, alias: pairing.alias };
+        if (!row) return { ...detail, connection: "awaiting" };
+        const age = Math.max(0, now - row.received_at);
+        const connection = age > 180 ? "offline" : now - row.observed_at > 120 ? "stale" : "online";
+        const snapshot = JSON.parse(row.body);
+        return { ...snapshot, ...detail, connection, receivedAt: row.received_at };
+      });
+    }
+  };
+}
+
+export function fleetKeyboard(routers) {
+  return routers.map(router => [{
+    text: router.alias,
+    callback_data: "fleet:" + router.routerId
+  }]);
+}
+
+export function routerSummary(router) {
+  if (router.connection === "awaiting") return "Первый снимок ещё не получен.";
+  if (router.connection === "offline") return "Роутер не на связи. Последний снимок доступен в Mini App.";
+  if (router.connection === "stale") return "Снимок устарел. Последние данные доступны в Mini App.";
+  const up = router.pool.filter(member => member.state === "up").length;
+  const known = router.pool.filter(member => member.state !== "unobserved").length;
+  const pool = known ? `Пул: ${up} доступно из ${router.pool.length}, проверено ${known}.` : "Пул: нет свежих проб.";
+  return (router.xrayRunning ? "Xray работает. " : "Процесс Xray не обнаружен. ") + pool + " VPN с клиента не проверялся.";
+}

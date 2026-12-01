@@ -1,0 +1,127 @@
+package notifications
+
+import (
+	"context"
+	"encoding/json"
+	"hash/fnv"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const FleetAuthorityPath = "/opt/etc/xkeen-control/secrets/telegram-fleet.json"
+const fleetPrefix = "xkeen-fleet-v1:"
+const FleetMaxPool = 6
+const fleetLimit = 1024
+
+var fleetID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,23}$`)
+
+type fleetAuthority struct {
+	SchemaVersion int    `json:"schemaVersion"`
+	Enabled       bool   `json:"enabled"`
+	BotToken      string `json:"botToken"`
+	OperatorBotID int64  `json:"operatorBotId"`
+	RouterID      string `json:"routerId"`
+}
+
+func readFleetAuthority(path string) (fleetAuthority, bool) {
+	var value fleetAuthority
+	data, state := readProtectedAuthority(path)
+	if state != "configured" {
+		return value, false
+	}
+	if _, err := DecodeObject(data, "schemaVersion", "enabled", "botToken", "operatorBotId", "routerId"); err != nil {
+		return value, false
+	}
+	if json.Unmarshal(data, &value) != nil || value.SchemaVersion != 1 || !value.Enabled ||
+		!tokenGrammar.MatchString(value.BotToken) || !fleetID.MatchString(value.RouterID) ||
+		value.OperatorBotID <= 0 || value.OperatorBotID >= 1<<52 {
+		return fleetAuthority{}, false
+	}
+	agentID, _, _ := strings.Cut(value.BotToken, ":")
+	number, err := strconv.ParseInt(agentID, 10, 64)
+	if err != nil || number >= 1<<52 || number == value.OperatorBotID {
+		return fleetAuthority{}, false
+	}
+	return value, true
+}
+
+type FleetMember struct {
+	State string `json:"state"`
+	RTTMS int64  `json:"rttMs,omitempty"`
+}
+
+// FleetObservation has a closed wire projection. The configured pool order
+// supplies the local node numbers. Tags and private endpoint data stay on-box.
+type FleetObservation struct {
+	XrayRunning bool          `json:"xrayRunning"`
+	Observatory bool          `json:"observatory"`
+	PoolState   string        `json:"poolState"`
+	Pool        []FleetMember `json:"pool"`
+	Selected    int           `json:"selected"`
+}
+
+type fleetSnapshot struct {
+	RouterID   string `json:"routerId"`
+	ObservedAt int64  `json:"observedAt"`
+	FleetObservation
+}
+
+// RunFleet publishes an opt-in snapshot at most once per minute. It has no
+// inbound message receiver. Deleting or disabling the protected pairing
+// stops publication on the next iteration.
+func RunFleet(ctx context.Context, route func(context.Context) bool, observe func(context.Context) FleetObservation) {
+	t := newTelegram()
+	t.route = route
+	runFleet(ctx, FleetAuthorityPath, t, observe)
+}
+
+func runFleet(ctx context.Context, path string, t *telegram, observe func(context.Context) FleetObservation) {
+	value, ok := readFleetAuthority(path)
+	if !ok {
+		return
+	}
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(value.RouterID))
+	jitter := time.Duration(hash.Sum32()%16) * time.Second
+	timer := time.NewTimer(jitter)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		value, ok = readFleetAuthority(path)
+		if !ok || ctx.Err() != nil {
+			return
+		}
+		readCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		snapshot := fleetSnapshot{RouterID: value.RouterID, ObservedAt: time.Now().Unix(), FleetObservation: observe(readCtx)}
+		cancel()
+		retry := t.sendFleet(ctx, value, snapshot)
+		next := time.Minute + jitter
+		if retry > next {
+			next = retry
+		}
+		timer.Reset(next)
+	}
+}
+
+func (t *telegram) sendFleet(ctx context.Context, value fleetAuthority, snapshot fleetSnapshot) time.Duration {
+	data, err := json.Marshal(snapshot)
+	if err != nil || len(data)+len(fleetPrefix) > fleetLimit || ctx.Err() != nil {
+		return 0
+	}
+	result, err := t.postMessage(ctx, value.BotToken, telegramMessage{
+		ChatID: value.OperatorBotID,
+		Text:   fleetPrefix + string(data),
+	})
+	if err != nil {
+		if retry := result.Parameters.RetryAfter; retry > 0 {
+			return time.Duration(min(retry, 24*60*60)) * time.Second
+		}
+	}
+	return 0
+}

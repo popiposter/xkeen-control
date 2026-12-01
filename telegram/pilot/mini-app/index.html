@@ -11,9 +11,21 @@
 <body>
   <main>
     <h1>Пилот XKeen</h1>
-    <h2>Связь с тестовым агентом</h2>
+    <h2 id="pilot-title">Связь с тестовым агентом</h2>
     <p id="status" role="status">Загружаем результат…</p>
     <p id="timestamp" hidden></p>
+    <section id="fleet" aria-labelledby="routers-title" hidden>
+      <label id="routers-title" for="router">Роутер</label>
+      <select id="router"></select>
+      <p id="connection"></p>
+      <dl id="router-facts">
+        <div><dt>Xray</dt><dd id="xray"></dd></div>
+        <div><dt>VPN с устройства</dt><dd>Не проверялся</dd></div>
+      </dl>
+      <h2>Активный пул</h2>
+      <p id="pool-summary"></p>
+      <ul id="pool"></ul>
+    </section>
     <button id="refresh" type="button" disabled>Обновить статус</button>
   </main>
 </body>

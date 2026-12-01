@@ -19,7 +19,7 @@ h1 { margin: 0 0 1.25rem; font-size: 1.35rem; }
 h2 { margin: 0; font-size: 1rem; }
 p { margin: .55rem 0 1rem; }
 
-button {
+button, select {
   min-height: 44px;
   padding: .5rem .85rem;
   border: 0;
@@ -33,3 +33,20 @@ button {
 
 button:disabled { opacity: .6; cursor: default; }
 button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+select {
+  display: block;
+  width: 100%;
+  margin: .35rem 0 .75rem;
+  color: inherit;
+  background: var(--tg-theme-secondary-bg-color, Canvas);
+  border: 1px solid var(--tg-theme-hint-color, GrayText);
+}
+
+dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+dt { font-size: .85rem; }
+dd { margin: 0; font-weight: 600; }
+ul { padding-left: 1.25rem; }
+li { margin-block: .25rem; }
+#fleet { margin-bottom: 1rem; }
+#status:empty { display: none; }

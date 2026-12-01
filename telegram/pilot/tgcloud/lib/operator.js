@@ -1,4 +1,5 @@
 import { fresh, parseProbe, privateMessage, probeButton, probeText, probeTTL, validBotIdentity, validId } from "./protocol.js";
+import { fleetKeyboard } from "./fleet.js";
 
 export function authorizeApp(ctx, operatorUserId, now) {
   const identity = ctx?.initData;
@@ -24,15 +25,18 @@ export function pilotOperator(api, store, config, clock = () => Math.floor(Date.
       const now = clock();
       if (privateMessage(message, operatorUserId, false, now) && message.text === "/start") {
         if (!operatorBotMatches(await api.getMe(), config)) return;
+        const routers = config.routers ?? [];
         await api.setChatMenuButton({
           chat_id: operatorUserId,
           menu_button: { type: "web_app", text: "Пилот XKeen", web_app: { url: appUrl } }
         });
         await api.sendMessage({
           chat_id: operatorUserId,
-          text: "Пилот XKeen. Запустите проверку связи с тестовым агентом и откройте Mini App для результата.",
+          text: routers.length
+            ? "Выберите роутер для быстрой проверки или откройте Mini App."
+            : "Пилот XKeen. Запустите проверку связи с тестовым агентом и откройте Mini App для результата.",
           reply_markup: { inline_keyboard: [
-            [{ text: "Проверить связь", callback_data: probeButton }],
+            ...(routers.length ? fleetKeyboard(routers) : [[{ text: "Проверить связь", callback_data: probeButton }]]),
             [{ text: "Открыть Mini App", web_app: { url: appUrl } }]
           ] }
         });

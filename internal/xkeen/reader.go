@@ -111,11 +111,18 @@ func (r Reader) NativeSpeedConflict() (bool, error) {
 	return false, nil
 }
 
-func (r Reader) Snapshot(ctx context.Context) Snapshot {
-	_ = ctx
+func (r Reader) XrayRunning() bool {
+	if r.ProcessExists != nil {
+		return r.ProcessExists("xray")
+	}
 	if r.ProcRoot == "" {
 		r.ProcRoot = "/proc"
 	}
+	return processExistsInProc(r.ProcRoot, "xray")
+}
+
+func (r Reader) Snapshot(ctx context.Context) Snapshot {
+	_ = ctx
 	if r.XkeenConfigPath == "" {
 		r.XkeenConfigPath = "/opt/etc/xkeen/xkeen.json"
 	}
@@ -131,10 +138,6 @@ func (r Reader) Snapshot(ctx context.Context) Snapshot {
 	if r.TimezonePath == "" {
 		r.TimezonePath = "/etc/TZ"
 	}
-	processExists := r.ProcessExists
-	if processExists == nil {
-		processExists = func(name string) bool { return processExistsInProc(r.ProcRoot, name) }
-	}
 	pathExists := r.PathExists
 	if pathExists == nil {
 		pathExists = func(path string) bool {
@@ -143,7 +146,7 @@ func (r Reader) Snapshot(ctx context.Context) Snapshot {
 		}
 	}
 
-	xrayRunning := processExists("xray")
+	xrayRunning := r.XrayRunning()
 	cron, cronOK := readBounded(r.CronPath, maxCronSize)
 	benchmark := Benchmark{
 		ThroughputKBps:  make(map[string]float64),

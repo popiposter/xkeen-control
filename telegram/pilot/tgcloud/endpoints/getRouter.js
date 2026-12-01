@@ -1,5 +1,6 @@
 import { api, db, EndpointError } from "sdk";
 import config from "../lib/config.js";
+import { fleetStore } from "../lib/fleet.js";
 import { authorizeApp, operatorBotMatches } from "../lib/operator.js";
 import { pilotStore } from "../lib/store.js";
 
@@ -14,5 +15,6 @@ export default async function getRouter(input, ctx) {
     }
     return { bound: true };
   }
+  if (config.routers?.length) return { routers: await fleetStore(db, config.routers).list(now) };
   return pilotStore(db).latest(config.agentBotId, now);
 }

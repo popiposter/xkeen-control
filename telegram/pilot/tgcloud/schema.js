@@ -10,3 +10,13 @@ export const pilotProbe = table("pilot_probe", {
   state: text("state").notNull(),
   answeredAt: integer("answered_at")
 });
+
+export const fleetSnapshot = table("fleet_snapshot", {
+  slot: integer("slot").primaryKey(),
+  routerId: text("router_id").notNull(),
+  agentId: integer("agent_id").notNull(),
+  observedAt: integer("observed_at").notNull(),
+  receivedAt: integer("received_at").notNull(),
+  messageId: integer("message_id").notNull(),
+  body: text("body").notNull()
+});

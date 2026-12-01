@@ -295,7 +295,8 @@ func main() {
 	notificationService := notifications.NewService()
 	// Telegram is often blocked for the router's own traffic: send through
 	// the node pool via Xray's local proxy whenever its rule is in place.
-	notificationService.SetRoute(telegramRoute(xrayReader))
+	notificationRoute := telegramRoute(xrayReader)
+	notificationService.SetRoute(notificationRoute)
 	panelNotifyScheduler := panelupdate.NewNotifyScheduler(panelupdate.NotifySchedulerConfig{
 		Manager: updateManager,
 		Send:    notificationService.Send,
@@ -407,6 +408,19 @@ func main() {
 		go dnsIntegration.Run(runtimeContext)
 		go qualitySchedule.Run(runtimeContext)
 		panelNotifyScheduler.Start(runtimeContext)
+		fleetRoute := func(ctx context.Context) bool {
+			routeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			found, _ := telegramRoutePresent(routeCtx, xrayReader)
+			return found
+		}
+		go notifications.RunFleet(runtimeContext, fleetRoute, func(ctx context.Context) notifications.FleetObservation {
+			poolCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			pool, state := qualityService.ObservePool(poolCtx)
+			cancel()
+			native := xrayReader.Snapshot(ctx)
+			return telegramFleetObservation(xkeenReader.XrayRunning(), native, pool, state, time.Now())
+		})
 		go notificationService.RunControl(runtimeContext, func(ctx context.Context, command notifications.Command) notifications.ControlResult {
 			if command == notifications.RefreshSubscriptions {
 				if ctx.Err() == nil && subscriptionRefresher.RequestRefresh() {
