@@ -2,7 +2,11 @@ import { fresh, parseProbe, privateMessage, probeButton, probeText, probeTTL, va
 
 export function authorizeApp(ctx, operatorUserId, now) {
   const identity = ctx?.initData;
-  return identity?.user?.id === operatorUserId && fresh(identity.auth_date, now, 600) &&
+  const rawAuthDate = identity?.auth_date;
+  const authDate = typeof rawAuthDate === "string" && /^[1-9]\d{0,11}$/.test(rawAuthDate)
+    ? Number(rawAuthDate)
+    : rawAuthDate;
+  return identity?.user?.id === operatorUserId && fresh(authDate, now, 600) &&
     (!identity.chat_type || identity.chat_type === "sender" || identity.chat_type === "private") &&
     (!identity.chat || identity.chat.type === "private");
 }

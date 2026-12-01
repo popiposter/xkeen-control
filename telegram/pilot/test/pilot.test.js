@@ -147,6 +147,10 @@ test("overlapping and expired exchange stays bounded to the latest slot", async 
 test("Mini App reads require the pinned operator and fresh private launch data", () => {
   const initData = { user: { id: 101 }, auth_date: baseTime };
   assert.equal(authorizeApp({ initData }, 101, baseTime), true);
+  const stringDate = { ...initData, auth_date: String(baseTime) };
+  assert.equal(authorizeApp({ initData: stringDate }, 101, baseTime), true);
+  assert.equal(authorizeApp({ initData: stringDate }, 101, baseTime + 601), false);
+  assert.equal(authorizeApp({ initData: { ...initData, auth_date: baseTime + "bad" } }, 101, baseTime), false);
   assert.equal(authorizeApp({ initData: { ...initData, chat_type: "group" } }, 101, baseTime), false);
   assert.equal(authorizeApp({ initData }, 103, baseTime), false);
   assert.equal(authorizeApp({ initData }, 101, baseTime + 601), false);
