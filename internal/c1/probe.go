@@ -3,7 +3,6 @@ package c1
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -13,12 +12,12 @@ import (
 const (
 	ProbeInboundTag            = "probe"
 	ProbeAddress               = "127.0.0.1:10808"
-	LivenessRuleTag            = "xkeen-control-probe-liveness"
-	BenchmarkRuleTag           = "xkeen-control-probe-benchmark"
-	ManualPerformanceRuleTag   = "xkeen-control-probe-manual-performance"
-	AdaptiveRuleTag            = "xkeen-control-probe-adaptive"
+	LivenessRuleTag            = xrayapi.ProbeRuleTagPrefix + "liveness"
+	BenchmarkRuleTag           = xrayapi.ProbeRuleTagPrefix + "benchmark"
+	ManualPerformanceRuleTag   = xrayapi.ProbeRuleTagPrefix + "manual-performance"
+	AdaptiveRuleTag            = xrayapi.ProbeRuleTagPrefix + "adaptive"
 	AdaptivePerformanceRuleTag = AdaptiveRuleTag
-	RTTRuleTag                 = "xkeen-control-probe-rtt"
+	RTTRuleTag                 = xrayapi.ProbeRuleTagPrefix + "rtt"
 )
 
 var ErrProbeCleanup = errors.New("temporary probe routing cleanup failed")
@@ -184,7 +183,7 @@ func ruleTagFor(kind string) string {
 	if kind == RTTMode {
 		return RTTRuleTag
 	}
-	return fmt.Sprintf("xkeen-control-probe-%s", kind)
+	return xrayapi.ProbeRuleTagPrefix + kind
 }
 
 func managedProbeRuleTags() []string {

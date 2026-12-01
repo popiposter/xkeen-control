@@ -25,9 +25,10 @@ type Rule struct {
 // inbound through the node pool balancer. It matches only that domain, so
 // probe traffic keeps its own temporary rules.
 const (
-	NotifyRuleTag  = "xkeen-control-notify"
-	NotifyBalancer = "bal-proxy"
-	NotifyDomain   = "api.telegram.org"
+	NotifyRuleTag      = "xkeen-control-notify"
+	NotifyBalancer     = "bal-proxy"
+	NotifyDomain       = "api.telegram.org"
+	ProbeRuleTagPrefix = "xkeen-control-probe-"
 )
 
 func NotifyRule() Rule {
@@ -134,7 +135,7 @@ func validRule(rule Rule) bool {
 	if rule.RuleTag == NotifyRuleTag {
 		return rule.InboundTag == "probe" && rule.OutboundTag == "" && rule.BalancerTag == NotifyBalancer && len(rule.Domains) == 1 && rule.Domains[0] == NotifyDomain
 	}
-	return len(rule.RuleTag) >= len("xkeen-control-probe-") && len(rule.RuleTag) <= 128 && rule.InboundTag == "probe" && validUnifiedControlTag(rule.OutboundTag) && rule.BalancerTag == "" && len(rule.Domains) == 0
+	return len(rule.RuleTag) >= len(ProbeRuleTagPrefix) && len(rule.RuleTag) <= 128 && rule.InboundTag == "probe" && validUnifiedControlTag(rule.OutboundTag) && rule.BalancerTag == "" && len(rule.Domains) == 0
 }
 
 // encodeRule builds the router Config with one rule. The trimmed proto has no

@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"github.com/popiposter/xkeen-control/internal/xrayapi"
 )
 
 // InspectAndResolve is an explicit operator action. It only settles the
@@ -62,7 +64,7 @@ func (s *Service) InspectAndResolve(parent context.Context) error {
 		return ErrUnavailable
 	}
 	for _, rule := range rules {
-		if strings.HasPrefix(rule.RuleTag, "xkeen-control-probe-") {
+		if strings.HasPrefix(rule.RuleTag, xrayapi.ProbeRuleTagPrefix) {
 			return ErrUnavailable
 		}
 	}
