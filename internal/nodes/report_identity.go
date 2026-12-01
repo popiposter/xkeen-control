@@ -26,14 +26,14 @@ func (r Registry) reportIdentities(tags []string) map[string]ReportIdentity {
 		requested[tag] = true
 	}
 	result := make(map[string]ReportIdentity, len(tags))
-	subscriptionValues := reportSubscriptionValues(r.Subscriptions)
+	subscriptionValues, validSubscriptions := reportSubscriptionValues(r.Subscriptions)
 	for _, node := range r.Nodes {
 		if !requested[node.OutboundTag] {
 			continue
 		}
 		profile := node.VLESS
 		name := reportDisplayName(node.Name, displayAddress(profile.Host, profile.Port))
-		if containsReportPrivateValue(name, node.ID, r.Nodes, subscriptionValues) {
+		if !validSubscriptions || containsReportPrivateValue(name, node.ID, r.Nodes, subscriptionValues) {
 			name = ""
 		}
 		hint, found := inferCountry(name, profile.Host)
@@ -75,28 +75,41 @@ func containsReportPrivateValue(name, ownerID string, registry []Node, subscript
 	return false
 }
 
-func reportSubscriptionValues(subscriptions []Subscription) []string {
+func reportSubscriptionValues(subscriptions []Subscription) ([]string, bool) {
 	var values []string
-	for _, subscription := range subscriptions {
-		for _, source := range []string{subscription.URL, subscription.FallbackURL} {
-			parsed, err := url.Parse(source)
-			if err != nil || parsed.Hostname() == "" {
-				continue
-			}
-			values = append(values, strings.ToLower(parsed.Hostname()))
-			for _, segment := range strings.Split(parsed.Path, "/") {
-				if len(segment) >= 4 {
-					values = append(values, strings.ToLower(segment))
-				}
-			}
-			for _, queryValues := range parsed.Query() {
-				for _, value := range queryValues {
-					if value != "" {
-						values = append(values, strings.ToLower(value))
-					}
-				}
+	collect := func(parts ...string) {
+		for _, part := range parts {
+			if part != "" {
+				values = append(values, strings.ToLower(part))
 			}
 		}
 	}
-	return values
+	for _, subscription := range subscriptions {
+		for _, source := range []string{subscription.URL, subscription.FallbackURL} {
+			if source == "" {
+				continue
+			}
+			parsed, err := url.Parse(source)
+			if err != nil || parsed.Hostname() == "" {
+				return nil, false
+			}
+			query, err := url.ParseQuery(parsed.RawQuery)
+			if err != nil {
+				return nil, false
+			}
+			collect(parsed.Hostname(), parsed.Fragment)
+			collect(strings.Split(parsed.Path, "/")...)
+			for key, queryValues := range query {
+				collect(key)
+				collect(queryValues...)
+			}
+			// The decoded form changes '+' to a space. Provider labels may
+			// instead contain the literal spelling from the URL.
+			for _, field := range strings.Split(parsed.RawQuery, "&") {
+				key, value, _ := strings.Cut(field, "=")
+				collect(key, value)
+			}
+		}
+	}
+	return values, true
 }

@@ -21,3 +21,28 @@ func TestReportIdentitiesKeepPrivateValuesAndSubscriptionPolicyLocal(t *testing.
 		t.Fatalf("country labels crossed into subscription admission: %+v", got)
 	}
 }
+
+func TestReportIdentitiesProtectSubscriptionURLComponents(t *testing.T) {
+	cases := []struct {
+		name   string
+		source string
+	}{
+		{"Berlin mQ7vK3R9zT2yZsP", "https://sub.fixture.test/feed?mQ7vK3R9zT2yZsP"},
+		{"Berlin q7z", "https://sub.fixture.test/q7z"},
+		{"Berlin ab7", "https://sub.fixture.test/%61b7/feed"},
+		{"Berlin opaque+key", "https://sub.fixture.test/feed?opaque+key"},
+		{"Berlin decoded key", "https://sub.fixture.test/feed?decoded%20key"},
+		{"Berlin any", "https://sub.fixture.test/feed?key=invalid;opaque"},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			registry := Registry{
+				Nodes:         []Node{{ID: "fixture-one", OutboundTag: "first", Name: item.name, VLESS: VLESS{Host: "germany.fixture.test"}}},
+				Subscriptions: []Subscription{{URL: "https://sub.fixture.test/feed", FallbackURL: item.source}},
+			}
+			if got := registry.reportIdentities([]string{"first"})["first"]; got != (ReportIdentity{CountryCode: "DE"}) {
+				t.Fatalf("expected the safe country without a name, got %+v", got)
+			}
+		})
+	}
+}
