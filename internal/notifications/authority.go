@@ -172,6 +172,14 @@ func readAuthority(path string) (authority, string) {
 }
 
 func writeAuthority(path string, value authority) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return Error("authority-unavailable")
+	}
+	return writeProtectedAuthority(path, data)
+}
+
+func writeProtectedAuthority(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if !safeDirectory(dir, true) {
 		return Error("authority-unavailable")
@@ -181,10 +189,6 @@ func writeAuthority(path string, value authority) error {
 			return Error("authority-unavailable")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return Error("authority-unavailable")
-	}
-	data, err := json.Marshal(value)
-	if err != nil {
 		return Error("authority-unavailable")
 	}
 	file, err := os.CreateTemp(dir, ".notifications-*")

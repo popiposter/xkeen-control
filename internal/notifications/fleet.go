@@ -23,6 +23,7 @@ type fleetAuthority struct {
 	BotToken      string `json:"botToken"`
 	OperatorBotID int64  `json:"operatorBotId"`
 	RouterID      string `json:"routerId"`
+	AllowQuality  bool   `json:"allowQualityTest,omitempty"`
 }
 
 func readFleetAuthority(path string) (fleetAuthority, bool) {
@@ -31,7 +32,15 @@ func readFleetAuthority(path string) (fleetAuthority, bool) {
 	if state != "configured" {
 		return value, false
 	}
-	if _, err := DecodeObject(data, "schemaVersion", "enabled", "botToken", "operatorBotId", "routerId"); err != nil {
+	var object map[string]json.RawMessage
+	if json.Unmarshal(data, &object) != nil {
+		return value, false
+	}
+	fields := []string{"schemaVersion", "enabled", "botToken", "operatorBotId", "routerId"}
+	if _, ok := object["allowQualityTest"]; ok {
+		fields = append(fields, "allowQualityTest")
+	}
+	if _, err := DecodeObject(data, fields...); err != nil {
 		return value, false
 	}
 	if json.Unmarshal(data, &value) != nil || value.SchemaVersion != 1 || !value.Enabled ||
@@ -66,18 +75,19 @@ type fleetSnapshot struct {
 	RouterID   string `json:"routerId"`
 	ObservedAt int64  `json:"observedAt"`
 	FleetObservation
+	QualityEnabled bool          `json:"qualityEnabled,omitempty"`
+	Quality        *FleetQuality `json:"quality,omitempty"`
 }
 
-// RunFleet publishes an opt-in snapshot at most once per minute. It has no
-// inbound message receiver. Deleting or disabling the protected pairing
-// stops publication on the next iteration.
-func RunFleet(ctx context.Context, route func(context.Context) bool, observe func(context.Context) FleetObservation) {
+// RunFleet publishes an opt-in snapshot at most once per minute. Only a
+// separately enabled quality capability polls for a typed diagnostic request.
+func RunFleet(ctx context.Context, route func(context.Context) bool, observe func(context.Context) FleetObservation, quality FleetQualityHooks) {
 	t := newTelegram()
 	t.route = route
-	runFleet(ctx, FleetAuthorityPath, t, observe)
+	runFleet(ctx, FleetAuthorityPath, t, observe, quality)
 }
 
-func runFleet(ctx context.Context, path string, t *telegram, observe func(context.Context) FleetObservation) {
+func runFleet(ctx context.Context, path string, t *telegram, observe func(context.Context) FleetObservation, quality FleetQualityHooks) {
 	value, ok := readFleetAuthority(path)
 	if !ok {
 		return
@@ -87,6 +97,7 @@ func runFleet(ctx context.Context, path string, t *telegram, observe func(contex
 	jitter := time.Duration(hash.Sum32()%16) * time.Second
 	timer := time.NewTimer(jitter)
 	defer timer.Stop()
+	var reviewer fleetReviewer
 	for {
 		select {
 		case <-ctx.Done():
@@ -97,8 +108,10 @@ func runFleet(ctx context.Context, path string, t *telegram, observe func(contex
 		if !ok || ctx.Err() != nil {
 			return
 		}
+		qualityEnabled, review := reviewer.poll(ctx, path, value, t, quality)
 		readCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-		snapshot := fleetSnapshot{RouterID: value.RouterID, ObservedAt: time.Now().Unix(), FleetObservation: observe(readCtx)}
+		snapshot := fleetSnapshot{RouterID: value.RouterID, ObservedAt: time.Now().Unix(), FleetObservation: observe(readCtx),
+			QualityEnabled: qualityEnabled, Quality: review}
 		cancel()
 		retry := t.sendFleet(ctx, value, snapshot)
 		next := time.Minute + jitter

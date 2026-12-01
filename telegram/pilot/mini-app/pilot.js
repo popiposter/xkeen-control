@@ -4,8 +4,18 @@ const time = document.getElementById("timestamp");
 const refresh = document.getElementById("refresh");
 const fleet = document.getElementById("fleet");
 const pilotTitle = document.getElementById("pilot-title");
+const qualityPanel = document.getElementById("quality");
+const qualityStatus = document.getElementById("quality-status");
+const qualityResults = document.getElementById("quality-results");
+const recommendation = document.getElementById("quality-recommendation");
+const startQuality = document.getElementById("start-quality");
+const confirmation = document.getElementById("quality-confirm");
 let currentRequest;
 let routers = [];
+let targetRouter;
+let sending = false;
+let dispatchNotice;
+let dispatchRequest;
 
 const labels = {
   idle: "Чтобы начать, нажмите «Проверить связь» в личном чате с ботом.",
@@ -14,6 +24,64 @@ const labels = {
   unknown: "Telegram не подтвердил отправку. Обновите статус, чтобы проверить, дошёл ли ответ.",
   verified: "Ответ агента получен. Связь между ботами подтверждена в обе стороны."
 };
+
+function showQuality(router) {
+  qualityPanel.hidden = !router?.qualityEnabled;
+  qualityResults.replaceChildren();
+  recommendation.hidden = !router?.quality?.candidates?.length;
+  startQuality.disabled = true;
+  if (qualityPanel.hidden) return;
+  const result = router.quality;
+  const active = ["requested", "rtt", "speed"].includes(result?.state);
+  startQuality.disabled = sending || refresh.disabled || router.connection !== "online" || !router.xrayRunning || active;
+  const labels = {
+    requested: "Запрос отправлен. Ожидаем ответ роутера.",
+    rtt: `Проверка задержки · ${result?.probed} из ${result?.eligible}`,
+    speed: `Замер скорости · успешных замеров ${result?.measured}`,
+    completed: `Проверено ${result?.probed} из ${result?.eligible} · успешных замеров ${result?.measured}`,
+    refused: "Роутер отклонил тест. Проверьте состояние и доступный лимит в панели.",
+    failed: "Тест завершился без рекомендации. Подробности доступны в панели.",
+    unknown: "Результат запуска неизвестен. Обновите статус перед повторной проверкой."
+  };
+  qualityStatus.textContent = labels[result?.state] ?? "Тест скорости запускается по запросу.";
+  if (router.connection !== "online") qualityStatus.textContent += " · данные последнего снимка";
+  if (dispatchNotice?.routerId === router.routerId) qualityStatus.textContent = dispatchNotice.message;
+  result?.candidates?.forEach((candidate, index) => {
+    const item = document.createElement("li");
+    const rtt = candidate.rttMs ? `${candidate.rttMs} мс` : "задержка недоступна";
+    const rate = value => value ? `${value} Мбит/с` : "—";
+    item.textContent = `#${index + 1} · ${rtt} · загрузка ${rate(candidate.downloadMbps)} · отдача ${rate(candidate.uploadMbps)}`;
+    qualityResults.append(item);
+  });
+}
+
+function requestSpeedTest(routerId) {
+  sending = true;
+  dispatchNotice = { routerId, message: "Передаём запрос роутеру…" };
+  showRouter();
+  const notice = message => {
+    dispatchRequest = undefined;
+    sending = false;
+    dispatchNotice = { routerId, message };
+    showRouter();
+  };
+  const timeout = setTimeout(() => notice("Telegram не подтвердил запрос. Сверьте статус перед повтором."), 8_000);
+  dispatchRequest = timeout;
+  webApp.Serverless.call("startQuality", { routerId }, (error, result) => {
+    if (dispatchRequest !== timeout) return;
+    clearTimeout(timeout);
+    if (error || result?.state === "unknown") {
+      notice("Запуск не подтверждён. Сверьте статус перед повтором.");
+      return;
+    }
+    if (result?.state !== "requested") {
+      notice(result?.state === "busy" ? "Роутер уже проверяется или запрос ещё обрабатывается." : "Запуск недоступен.");
+      return;
+    }
+    notice("Запрос передан. Ожидаем ответ роутера.");
+    load();
+  });
+}
 
 function showRouter() {
   const choice = document.getElementById("router");
@@ -56,6 +124,7 @@ function showRouter() {
     if (router.selected === number) node.textContent += " · выбран Xray";
     pool.append(node);
   });
+  showQuality(router);
 }
 
 function showFleet(results) {
@@ -85,8 +154,10 @@ function hideFleet() {
 
 function load() {
   refresh.disabled = true;
+  startQuality.disabled = true;
   time.hidden = true;
   status.textContent = "Загружаем результат…";
+  if (!sending) dispatchNotice = undefined;
   const timeout = setTimeout(() => {
     hideFleet();
     status.textContent = "Telegram не вернул статус вовремя.";
@@ -122,6 +193,18 @@ if (!webApp?.initData || typeof webApp.Serverless?.call !== "function") {
   status.textContent = "Откройте приложение из личного меню пилотного бота в актуальном клиенте Telegram.";
 } else {
   webApp.ready();
+  startQuality.addEventListener("click", () => {
+    const router = routers.find(router => router.routerId === document.getElementById("router").value);
+    if (!router || startQuality.disabled) return;
+    targetRouter = router.routerId;
+    document.getElementById("confirm-title").textContent = "Запустить тест на роутере «" + router.alias + "»?";
+    confirmation.returnValue = "";
+    confirmation.showModal();
+  });
+  confirmation.addEventListener("close", () => {
+    if (confirmation.returnValue === "start" && targetRouter && !sending) requestSpeedTest(targetRouter);
+    targetRouter = undefined;
+  });
   refresh.addEventListener("click", load);
   load();
 }

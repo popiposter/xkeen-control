@@ -1,4 +1,5 @@
 import { fresh, privateMessage, validId } from "./protocol.js";
+import { projectedQuality, validQuality } from "./quality.js";
 
 const prefix = "xkeen-fleet-v1:";
 const poolStates = ["unavailable", "resolved", "degraded", "frozen"];
@@ -22,7 +23,10 @@ function parseSnapshot(message, pairing, now) {
   } catch {
     return null;
   }
-  if (!exactFields(value, ["routerId", "observedAt", "xrayRunning", "observatory", "poolState", "pool", "selected"]) ||
+  const fields = ["routerId", "observedAt", "xrayRunning", "observatory", "poolState", "pool", "selected"];
+  if (value?.qualityEnabled === true) fields.push("qualityEnabled");
+  if (value?.qualityEnabled === true && validQuality(value.quality, value.observedAt)) fields.push("quality");
+  if (!exactFields(value, fields) ||
       value.routerId !== pairing.routerId || !fresh(value.observedAt, now) || value.observedAt > message.date + 5 ||
       typeof value.xrayRunning !== "boolean" || typeof value.observatory !== "boolean" ||
       !poolStates.includes(value.poolState) || !Array.isArray(value.pool) || value.pool.length > 6 ||
@@ -68,6 +72,9 @@ export function fleetStore(db, pairings = []) {
     async list(now) {
       if (pairings.length === 0) return [];
       const rows = await db.all("SELECT * FROM fleet_snapshot WHERE slot BETWEEN 1 AND 8");
+      const requests = rows.some(row => JSON.parse(row.body).qualityEnabled)
+        ? await db.all("SELECT * FROM fleet_request WHERE slot BETWEEN 1 AND 8")
+        : [];
       return pairings.map((pairing, index) => {
         const row = rows.find(row => row.slot === index + 1 && row.router_id === pairing.routerId &&
           row.agent_id === pairing.agentBotId);
@@ -76,7 +83,10 @@ export function fleetStore(db, pairings = []) {
         const age = Math.max(0, now - row.received_at);
         const connection = age > 180 ? "offline" : now - row.observed_at > 120 ? "stale" : "online";
         const snapshot = JSON.parse(row.body);
-        return { ...snapshot, ...detail, connection, receivedAt: row.received_at };
+        const request = requests.find(request => request.slot === row.slot && request.agent_id === row.agent_id &&
+          request.router_id === row.router_id);
+        return { ...snapshot, ...detail, connection, receivedAt: row.received_at,
+          quality: projectedQuality(snapshot, request, now) };
       });
     }
   };

@@ -420,6 +420,11 @@ func main() {
 			cancel()
 			native := xrayReader.Snapshot(ctx)
 			return telegramFleetObservation(xkeenReader.XrayRunning(), native, pool, state, time.Now())
+		}, notifications.FleetQualityHooks{
+			Start: qualityService.StartTracked,
+			Read: func(generation uint64) notifications.FleetQuality {
+				return telegramFleetQuality(qualityService.Read(), generation)
+			},
 		})
 		go notificationService.RunControl(runtimeContext, func(ctx context.Context, command notifications.Command) notifications.ControlResult {
 			if command == notifications.RefreshSubscriptions {

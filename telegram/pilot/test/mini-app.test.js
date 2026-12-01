@@ -24,6 +24,19 @@ function openApp(webApp) {
     xray: {},
     "pool-summary": {},
     pool: container(),
+    quality: { hidden: true },
+    "quality-status": {},
+    "quality-results": container(),
+    "quality-recommendation": { hidden: true },
+    "start-quality": {
+      disabled: true,
+      addEventListener(event, handler) { this[event] = handler; }
+    },
+    "quality-confirm": {
+      addEventListener(event, handler) { this[event] = handler; },
+      showModal() { this.open = true; }
+    },
+    "confirm-title": {},
     refresh: {
       disabled: true,
       addEventListener(event, handler) { this[event] = handler; }
@@ -74,6 +87,41 @@ test("Mini App switches between distinct router snapshots", () => {
   assert.match(xray.textContent, /на момент снимка/);
   assert.match(pool.children[0].textContent, /недоступен/);
   assert.equal(timestamp.hidden, false);
+});
+
+test("speed test sends only after naming and confirming the selected router", () => {
+  const dispatched = [];
+  const { "start-quality": start, "quality-confirm": dialog, "confirm-title": title, "quality-status": status } =
+    openApp({
+      initData: "synthetic",
+      ready() {},
+      Serverless: {
+        call(name, input, callback) {
+          if (name === "startQuality") {
+            dispatched.push(input.routerId);
+            callback(null, { state: "requested" });
+            return;
+          }
+          callback(null, { routers: [
+            { routerId: "home-fixture", alias: "Дом", connection: "online", xrayRunning: true,
+              observedAt: 1_800_000_000, qualityEnabled: true,
+              quality: dispatched.length ? { state: "requested" } : undefined }
+          ] });
+        }
+      }
+    });
+  start.click();
+  assert.match(title.textContent, /«Дом»/);
+  assert.deepEqual(dispatched, []);
+  dialog.returnValue = "cancel";
+  dialog.close();
+  assert.deepEqual(dispatched, []);
+  start.click();
+  dialog.returnValue = "start";
+  dialog.close();
+  assert.deepEqual(dispatched, ["home-fixture"]);
+  assert.match(status.textContent, /Ожидаем ответ/);
+  assert.equal(start.disabled, true);
 });
 
 test("Mini App reads the current result and discards a late response", () => {

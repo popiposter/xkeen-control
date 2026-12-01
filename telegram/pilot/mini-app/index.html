@@ -25,8 +25,23 @@
       <h2>Активный пул</h2>
       <p id="pool-summary"></p>
       <ul id="pool"></ul>
+      <section id="quality" aria-labelledby="quality-title" hidden>
+        <h2 id="quality-title">Тест скорости</h2>
+        <p id="quality-status" role="status"></p>
+        <h3 id="quality-recommendation" hidden>Рекомендация по результатам замеров</h3>
+        <ul id="quality-results"></ul>
+        <button id="start-quality" type="button" disabled>Запустить тест</button>
+      </section>
     </section>
     <button id="refresh" type="button" disabled>Обновить статус</button>
   </main>
+  <dialog id="quality-confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2>
+    <p>Замеры используют трафик выбранного роутера. Рекомендация появится после теста.</p>
+    <form method="dialog">
+      <button value="cancel" autofocus>Отмена</button>
+      <button value="start">Запустить</button>
+    </form>
+  </dialog>
 </body>
 </html>

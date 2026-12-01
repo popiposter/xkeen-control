@@ -6,8 +6,32 @@ import (
 	"testing"
 	"time"
 
+	"github.com/popiposter/xkeen-control/internal/c1"
+	"github.com/popiposter/xkeen-control/internal/nativequality"
 	"github.com/popiposter/xkeen-control/internal/xrayapi"
 )
+
+func TestTelegramFleetQualityOnlyUsesItsOwnGenerationAndSafeMetrics(t *testing.T) {
+	status := nativequality.Status{
+		Generation: 43, State: "completed", TotalEligible: 5, RTTProbed: 5, ValidCount: 2,
+		Ranking: []nativequality.RankedNode{{Tag: "local-secret-label", Rank: 1}},
+		Progress: c1.AdaptivePerformanceStatus{Candidates: []c1.AdaptiveCandidateStatus{
+			{Tag: "local-secret-label", Valid: true, RTTMS: 42, DownloadBPS: 10_000_000, UploadBPS: 2_500_000},
+		}},
+	}
+	got := telegramFleetQuality(status, 43)
+	if got.State != "completed" || got.Measured != 2 || len(got.Candidates) != 1 ||
+		got.Candidates[0].DownloadMbps != 80 || got.Candidates[0].UploadMbps != 20 {
+		t.Fatalf("unexpected projected result: %+v", got)
+	}
+	wire, _ := json.Marshal(got)
+	if strings.Contains(string(wire), "local-secret-label") {
+		t.Fatal("private tag reached the Telegram result")
+	}
+	if stale := telegramFleetQuality(status, 42); stale.State != "unknown" || len(stale.Candidates) != 0 {
+		t.Fatal("unrelated generation was exposed")
+	}
+}
 
 func TestTelegramFleetProjectionUsesFreshPoolObservationsOnly(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)

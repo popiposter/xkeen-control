@@ -1,0 +1,180 @@
+package notifications
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const fleetQualityPrefix = "xkeen-quality-v1:"
+const fleetQualityTTL = 120
+
+type FleetQualityCandidate struct {
+	RTTMS        int64   `json:"rttMs,omitempty"`
+	DownloadMbps float64 `json:"downloadMbps,omitempty"`
+	UploadMbps   float64 `json:"uploadMbps,omitempty"`
+}
+
+type FleetQuality struct {
+	IssuedAt   int64                   `json:"issuedAt"`
+	State      string                  `json:"state"`
+	Eligible   int                     `json:"eligible"`
+	Probed     int                     `json:"probed"`
+	Measured   int                     `json:"measured"`
+	Candidates []FleetQualityCandidate `json:"candidates"`
+}
+
+type FleetQualityHooks struct {
+	Start func(context.Context) (uint64, error)
+	Read  func(uint64) FleetQuality
+}
+
+type fleetQualityRequest struct {
+	RouterID string `json:"routerId"`
+	IssuedAt int64  `json:"issuedAt"`
+}
+
+type fleetQualityReceipt struct {
+	fleetQualityRequest
+	OperatorBotID int64 `json:"operatorBotId"`
+}
+
+type fleetReviewer struct {
+	pair       fleetAuthority
+	offset     int64
+	receipt    fleetQualityReceipt
+	generation uint64
+	state      string
+	lastUpdate time.Time
+	result     *FleetQuality
+}
+
+func parseFleetQualityRequest(update botUpdate, value fleetAuthority, now int64) (fleetQualityRequest, bool) {
+	var request fleetQualityRequest
+	msg := update.Message
+	if update.ID <= 0 || update.ID >= 1<<63-1 || msg == nil || !msg.From.Bot ||
+		msg.From.ID != value.OperatorBotID || msg.Chat.ID != value.OperatorBotID || msg.Chat.Type != "private" ||
+		len(msg.Forward) != 0 || len(msg.SenderChat) != 0 || len(msg.ViaBot) != 0 || msg.EditDate != 0 ||
+		msg.Date < now-fleetQualityTTL || msg.Date > now+5 ||
+		len(msg.Text) > 160 || !strings.HasPrefix(msg.Text, fleetQualityPrefix) {
+		return request, false
+	}
+	body := []byte(strings.TrimPrefix(msg.Text, fleetQualityPrefix))
+	if _, err := DecodeObject(body, "routerId", "issuedAt"); err != nil {
+		return request, false
+	}
+	if json.Unmarshal(body, &request) != nil || request.RouterID != value.RouterID ||
+		request.IssuedAt < now-fleetQualityTTL || request.IssuedAt > now+5 || request.IssuedAt > msg.Date+5 {
+		return fleetQualityRequest{}, false
+	}
+	return request, true
+}
+
+func readFleetQualityReceipt(path string) (fleetQualityReceipt, bool) {
+	var receipt fleetQualityReceipt
+	data, state := readProtectedAuthority(path)
+	if state == "unconfigured" {
+		return receipt, true
+	}
+	if state != "configured" {
+		return receipt, false
+	}
+	if _, err := DecodeObject(data, "routerId", "issuedAt", "operatorBotId"); err != nil {
+		return receipt, false
+	}
+	if json.Unmarshal(data, &receipt) != nil || !fleetID.MatchString(receipt.RouterID) ||
+		receipt.IssuedAt <= 0 || receipt.OperatorBotID <= 0 {
+		return fleetQualityReceipt{}, false
+	}
+	return receipt, true
+}
+
+func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fleetAuthority, transport *telegram, hooks FleetQualityHooks) (bool, *FleetQuality) {
+	if !value.AllowQuality || hooks.Start == nil || hooks.Read == nil {
+		return false, nil
+	}
+	// The separate agent must not compete with the installed command receiver.
+	legacy, state := readAuthority(filepath.Join(filepath.Dir(authorityPath), "notifications.json"))
+	if state == "unavailable" || legacy.BotToken == value.BotToken {
+		return false, nil
+	}
+	path := filepath.Join(filepath.Dir(authorityPath), "telegram-fleet-quality.json")
+	receipt, ok := readFleetQualityReceipt(path)
+	if !ok {
+		return false, nil
+	}
+	if r.pair != value || r.receipt != receipt {
+		*r = fleetReviewer{pair: value, receipt: receipt}
+	}
+	if time.Since(r.lastUpdate) > 4*time.Minute {
+		r.offset = 0
+	}
+	pollCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+	updates, err := transport.updates(pollCtx, authority{BotToken: value.BotToken}, r.offset, true)
+	cancel()
+	if err == nil {
+		var request fleetQualityRequest
+		for _, update := range updates {
+			if update.ID < r.offset || update.ID <= 0 || update.ID >= 1<<63-1 {
+				continue
+			}
+			r.offset = update.ID + 1
+			r.lastUpdate = time.Now()
+			if candidate, ok := parseFleetQualityRequest(update, value, time.Now().Unix()); ok &&
+				candidate.IssuedAt > r.receipt.IssuedAt && candidate.IssuedAt > request.IssuedAt {
+				request = candidate
+			}
+		}
+		if request.IssuedAt != 0 {
+			r.admit(ctx, authorityPath, path, value, request, hooks)
+		}
+	}
+	if r.receipt.IssuedAt == 0 || r.receipt.RouterID != value.RouterID || r.receipt.OperatorBotID != value.OperatorBotID {
+		return true, nil
+	}
+	if r.result != nil {
+		return true, r.result
+	}
+	if r.generation != 0 {
+		result := hooks.Read(r.generation)
+		result.IssuedAt = r.receipt.IssuedAt
+		if result.State != "rtt" && result.State != "speed" {
+			r.result = &result
+		}
+		return true, &result
+	}
+	state = r.state
+	if state == "" {
+		state = "unknown"
+	}
+	return true, &FleetQuality{IssuedAt: r.receipt.IssuedAt, State: state, Candidates: []FleetQualityCandidate{}}
+}
+
+func (r *fleetReviewer) admit(ctx context.Context, authorityPath, receiptPath string, value fleetAuthority, request fleetQualityRequest, hooks FleetQualityHooks) {
+	unlock, err := lockQualityReceipt(receiptPath + ".lock")
+	if err != nil {
+		return
+	}
+	defer unlock()
+	latest, ok := readFleetAuthority(authorityPath)
+	if !ok || latest != value || ctx.Err() != nil {
+		return
+	}
+	receipt, ok := readFleetQualityReceipt(receiptPath)
+	if !ok || request.IssuedAt-receipt.IssuedAt < fleetQualityTTL || request.IssuedAt < time.Now().Unix()-fleetQualityTTL {
+		return
+	}
+	receipt = fleetQualityReceipt{fleetQualityRequest: request, OperatorBotID: value.OperatorBotID}
+	data, _ := json.Marshal(receipt)
+	if writeProtectedAuthority(receiptPath, data) != nil {
+		return
+	}
+	r.receipt, r.state, r.generation, r.result = receipt, "refused", 0, nil
+	admission, cancel := context.WithDeadline(ctx, time.Unix(request.IssuedAt+fleetQualityTTL, 0))
+	defer cancel()
+	if generation, err := hooks.Start(admission); err == nil {
+		r.generation = generation
+	}
+}

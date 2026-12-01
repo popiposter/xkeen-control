@@ -475,7 +475,15 @@ func (s *Service) SetManualOverride(ctx context.Context, target string) error {
 // through diagnostic cleanup. The coordinator supplies the existing performance
 // single-flight. External CLI/cron are not serialized: digest drift rejects Stage.
 func (s *Service) Start(ctx context.Context) error {
-	return s.startReview(ctx, "manual", true)
+	_, err := s.StartTracked(ctx)
+	return err
+}
+
+// StartTracked admits the same measure-only job as the panel and returns the
+// generation under the admission lock. Callers must read back that generation.
+func (s *Service) StartTracked(ctx context.Context) (uint64, error) {
+	_, generation, err := s.startTrackedReview(ctx, "manual", true)
+	return generation, err
 }
 
 // StartAndApply runs the nightly review pipeline now, at the operator's

@@ -20,3 +20,11 @@ export const fleetSnapshot = table("fleet_snapshot", {
   messageId: integer("message_id").notNull(),
   body: text("body").notNull()
 });
+
+export const fleetRequest = table("fleet_request", {
+  slot: integer("slot").primaryKey(),
+  routerId: text("router_id").notNull(),
+  agentId: integer("agent_id").notNull(),
+  issuedAt: integer("issued_at").notNull(),
+  state: text("state").notNull()
+});

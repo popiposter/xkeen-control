@@ -1,11 +1,59 @@
 package main
 
 import (
+	"math"
 	"time"
 
+	"github.com/popiposter/xkeen-control/internal/nativequality"
 	"github.com/popiposter/xkeen-control/internal/notifications"
 	"github.com/popiposter/xkeen-control/internal/xrayapi"
 )
+
+func telegramFleetQuality(status nativequality.Status, generation uint64) notifications.FleetQuality {
+	result := notifications.FleetQuality{State: "unknown", Candidates: []notifications.FleetQualityCandidate{}}
+	if generation != status.Generation {
+		return result
+	}
+	result.Eligible = min(max(status.TotalEligible, 0), 8192)
+	result.Probed = min(max(status.RTTProbed, 0), result.Eligible)
+	result.Measured = min(max(status.ValidCount, 0), result.Probed)
+	switch status.State {
+	case "running":
+		result.State = "rtt"
+		if status.ReviewPhase == "speed" {
+			result.State = "speed"
+		}
+	case "completed", "consumed":
+		result.State = "completed"
+		for _, ranked := range status.Ranking {
+			for _, candidate := range status.Progress.Candidates {
+				if candidate.Tag != ranked.Tag || !candidate.Valid {
+					continue
+				}
+				result.Candidates = append(result.Candidates, notifications.FleetQualityCandidate{
+					RTTMS:        min(max(candidate.RTTMS, 0), 60_000),
+					DownloadMbps: safeFleetRate(candidate.DownloadBPS),
+					UploadMbps:   safeFleetRate(candidate.UploadBPS),
+				})
+				break
+			}
+			if len(result.Candidates) >= notifications.FleetMaxPool {
+				break
+			}
+		}
+	case "failed", "deferred", "cancelled":
+		result.State = "failed"
+	}
+	return result
+}
+
+func safeFleetRate(bytesPerSecond float64) float64 {
+	mbps := bytesPerSecond * 8 / 1e6
+	if math.IsNaN(mbps) || math.IsInf(mbps, 0) || mbps <= 0 || mbps > 100_000 {
+		return 0
+	}
+	return math.Round(mbps*10) / 10
+}
 
 func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []string, state string, now time.Time) notifications.FleetObservation {
 	observation := notifications.FleetObservation{
