@@ -413,7 +413,11 @@ func main() {
 			pool, state := qualityService.ObservePool(poolCtx)
 			cancel()
 			native := xrayReader.Snapshot(ctx)
-			return telegramFleetObservation(xkeenReader.XrayRunning(), native, pool, state, time.Now())
+			var publicNodes []nodes.PublicNode
+			if len(pool) > 0 && ctx.Err() == nil {
+				publicNodes, _ = nodeManager.List()
+			}
+			return telegramFleetObservation(xkeenReader.XrayRunning(), native, pool, state, time.Now(), publicNodes)
 		}, notifications.FleetQualityHooks{
 			Start: qualityService.StartTracked,
 			Read: func(generation uint64) notifications.FleetQuality {

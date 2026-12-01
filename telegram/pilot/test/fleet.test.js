@@ -74,6 +74,19 @@ test("foreign router identity, hidden fields, malformed and stale offers cannot 
   assert.deepEqual(afterRevocation, [{ routerId: remote.routerId, alias: remote.alias, connection: "awaiting" }]);
 });
 
+test("the pool stores bounded names and country only from the pinned agent", async t => {
+  const { db, fleet } = fixture(t);
+  for (const name of ["active edge.example", "abcdef1234567890", "Ф".repeat(37), "hidden\u202e text", "vless://fixture"]) {
+    await fleet.receive(message(home, { pool: [{ state: "up", name, countryCode: "DE" }] }), now);
+  }
+  await fleet.receive(message(home, { pool: [{ state: "up", name: "Frankfurt", countryCode: "Europe" }] }), now);
+  assert.equal(db.all("SELECT * FROM fleet_snapshot").length, 0);
+
+  const pool = [{ state: "up", rttMs: 42, name: "🇩🇪 Frankfurt #1", countryCode: "DE" }, { state: "down", countryCode: "FI" }];
+  await fleet.receive(message(home, { pool }), now);
+  assert.deepEqual((await fleet.list(now))[0].pool, pool);
+});
+
 test("configuration binds each alias, router ID and peer once", () => {
   assert.deepEqual(validatePairings([home, remote], 101, 102), [home, remote]);
   assert.throws(() => validatePairings([home, { ...remote, agentBotId: 103 }], 101, 102));

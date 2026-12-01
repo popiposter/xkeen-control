@@ -10,21 +10,36 @@
 </head>
 <body>
   <main>
-    <h1>Пилот XKeen</h1>
+    <header class="topbar">
+      <h1>Роутеры</h1>
+      <button id="refresh" class="refresh" type="button" disabled><span class="refresh-symbol" aria-hidden="true"></span>Обновить</button>
+    </header>
     <h2 id="pilot-title">Связь с тестовым агентом</h2>
     <p id="status" role="status">Загружаем результат…</p>
-    <p id="timestamp" hidden></p>
+    <p id="timestamp" class="snapshot-time" hidden></p>
     <section id="fleet" aria-labelledby="routers-title" hidden>
-      <label id="routers-title" for="router">Роутер</label>
-      <select id="router"></select>
-      <p id="connection"></p>
-      <dl id="router-facts">
-        <div><dt>Xray</dt><dd id="xray"></dd></div>
-        <div><dt>VPN с устройства</dt><dd>Не проверялся</dd></div>
-      </dl>
-      <h2>Активный пул</h2>
-      <p id="pool-summary"></p>
-      <ul id="pool"></ul>
+      <div class="router-overview">
+        <div class="router-header">
+          <div class="router-control">
+            <label id="routers-title" for="router">Роутер</label>
+            <select id="router"></select>
+          </div>
+          <p id="connection" class="connection"></p>
+        </div>
+        <dl id="router-facts" class="router-facts">
+          <div><dt>Xray</dt><dd id="xray"></dd></div>
+          <div><dt>VPN с устройства</dt><dd>Не проверялся</dd></div>
+        </dl>
+      </div>
+      <section class="pool-section" aria-labelledby="pool-title">
+        <div class="pool-heading">
+          <h2 id="pool-title">Активный пул</h2>
+          <span id="pool-metric" class="metric-caption" hidden>Задержка</span>
+        </div>
+        <div id="pool-health" class="pool-health" aria-hidden="true"></div>
+        <p id="pool-summary" class="pool-summary"></p>
+        <ul id="pool" class="node-list"></ul>
+      </section>
       <section id="quality" aria-labelledby="quality-title" hidden>
         <h2 id="quality-title">Тест скорости</h2>
         <p id="quality-status" role="status"></p>
@@ -33,7 +48,6 @@
         <button id="start-quality" type="button" disabled>Запустить тест</button>
       </section>
     </section>
-    <button id="refresh" type="button" disabled>Обновить статус</button>
   </main>
   <dialog id="quality-confirm" aria-labelledby="confirm-title">
     <h2 id="confirm-title"></h2>

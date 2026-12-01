@@ -2,9 +2,13 @@ package main
 
 import (
 	"math"
+	"net"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/popiposter/xkeen-control/internal/nativequality"
+	"github.com/popiposter/xkeen-control/internal/nodes"
 	"github.com/popiposter/xkeen-control/internal/notifications"
 	"github.com/popiposter/xkeen-control/internal/xrayapi"
 )
@@ -58,7 +62,10 @@ func safeFleetRate(bytesPerSecond float64) float64 {
 	return math.Round(mbps*10) / 10
 }
 
-func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []string, state string, now time.Time) notifications.FleetObservation {
+var fleetDisplayName = regexp.MustCompile(`^[\pL\pM\pN\pSo #().\[\]_+·–—-]+$`)
+var fleetRateUnit = regexp.MustCompile(`(?i)bit/s|бит/с`)
+
+func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []string, state string, now time.Time, publicNodes []nodes.PublicNode) notifications.FleetObservation {
 	observation := notifications.FleetObservation{
 		XrayRunning: running || native.APIReachable,
 		Observatory: native.ObservatoryReachable,
@@ -80,6 +87,19 @@ func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []stri
 	}
 	for i, tag := range tags {
 		member := notifications.FleetMember{State: "unobserved"}
+		for _, node := range publicNodes {
+			if node.OutboundTag != tag {
+				continue
+			}
+			member.CountryCode = node.CountryCode
+			name := nodes.ReportDisplayName(node)
+			host, _, _ := net.SplitHostPort(node.Address)
+			if len(name) <= 72 && fleetDisplayName.MatchString(fleetRateUnit.ReplaceAllString(name, "bits")) &&
+				(host == "" || !strings.Contains(strings.ToLower(name), strings.ToLower(host))) {
+				member.Name = name
+			}
+			break
+		}
 		if native.ObservatoryReachable {
 			for _, health := range native.OutboundHealth {
 				if health.Tag != tag || health.LastTry.IsZero() || health.LastTry.After(now) ||

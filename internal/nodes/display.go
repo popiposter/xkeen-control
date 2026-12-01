@@ -44,7 +44,7 @@ var (
 		{code: "IN", name: "India", flag: "🇮🇳", aliases: []string{"india", "ind"}},
 		{code: "KZ", name: "Kazakhstan", flag: "🇰🇿", aliases: []string{"kazakhstan", "kaz"}},
 		{code: "LV", name: "Latvia", flag: "🇱🇻", aliases: []string{"latvia", "lva"}},
-		{code: "NL", name: "Netherlands", flag: "🇳🇱", aliases: []string{"netherlands", "nld", "nl"}},
+		{code: "NL", name: "Netherlands", flag: "🇳🇱", aliases: []string{"netherlands", "nld", "nl", "amsterdam", "ams"}},
 		{code: "PL", name: "Poland", flag: "🇵🇱", aliases: []string{"poland", "pol", "pl"}},
 		{code: "RO", name: "Romania", flag: "🇷🇴", aliases: []string{"romania", "romanian", "rou", "румыния"}},
 		{code: "RU", name: "Russia", flag: "🇷🇺", aliases: []string{"russia", "russian", "rus", "россия", "рф"}},
@@ -176,8 +176,8 @@ func ReportLabel(node PublicNode, position int) string {
 			break
 		}
 	}
-	name := safeName(node.Name, "Imported node")
-	if genericNodeName.MatchString(name) || unsafeReportName.MatchString(name) || node.Address != "" && strings.Contains(strings.ToLower(name), strings.ToLower(node.Address)) {
+	name := ReportDisplayName(node)
+	if name == "" {
 		label := fmt.Sprintf("Node %d", position)
 		if found {
 			return hint.flag + " " + hint.name + " · " + label
@@ -186,6 +186,16 @@ func ReportLabel(node PublicNode, position int) string {
 	}
 	if found && !containsFlag(name) {
 		return hint.flag + " " + name
+	}
+	return name
+}
+
+// ReportDisplayName returns the stored name only when suitable for an external
+// report. An empty result lets the caller supply a context-specific fallback.
+func ReportDisplayName(node PublicNode) string {
+	name := safeName(node.Name, "")
+	if genericNodeName.MatchString(name) || unsafeReportName.MatchString(name) || node.Address != "" && strings.Contains(strings.ToLower(name), strings.ToLower(node.Address)) {
+		return ""
 	}
 	return name
 }

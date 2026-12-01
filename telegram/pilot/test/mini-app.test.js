@@ -10,7 +10,10 @@ function openApp(webApp) {
     return {
       value: "",
       children: [],
-      append(child) { if (!this.children.length) this.value = child.value; this.children.push(child); },
+      dataset: {},
+      style: { setProperty() {} },
+      setAttribute() {},
+      append(...children) { if (!this.children.length) this.value = children[0].value; this.children.push(...children); },
       replaceChildren() { this.children = []; this.value = ""; }
     };
   }
@@ -20,9 +23,11 @@ function openApp(webApp) {
     fleet: { hidden: true },
     "pilot-title": { hidden: false },
     router: container(),
-    connection: {},
+    connection: { dataset: {} },
     xray: {},
     "pool-summary": {},
+    "pool-health": container(),
+    "pool-metric": {},
     pool: container(),
     quality: { hidden: true },
     "quality-status": {},
@@ -46,7 +51,7 @@ function openApp(webApp) {
   let nextTimer = 1;
   runInNewContext(source, {
     window: { Telegram: webApp && { WebApp: webApp } },
-    document: { getElementById: id => elements[id], createElement: () => ({}) },
+    document: { documentElement: { dataset: {} }, getElementById: id => elements[id], createElement: container },
     setTimeout(handler) {
       const id = nextTimer++;
       timers.set(id, handler);
@@ -71,7 +76,7 @@ test("Mini App switches between distinct router snapshots", () => {
       call(_name, _input, callback) {
         callback(null, { routers: [
           { routerId: "home-fixture", alias: "Дом", connection: "online", xrayRunning: true,
-            observedAt: 1_800_000_000, pool: [{ state: "up", rttMs: 42 }], selected: 1 },
+            observedAt: 1_800_000_000, pool: [{ state: "up", rttMs: 42, name: "Frankfurt #1", countryCode: "DE" }], selected: 1 },
           { routerId: "remote-fixture", alias: "Дача", connection: "offline", xrayRunning: false,
             observedAt: 1_799_999_600, pool: [{ state: "down" }], selected: 0 }
         ] });
@@ -80,12 +85,17 @@ test("Mini App switches between distinct router snapshots", () => {
   });
   assert.equal(fleet.hidden, false);
   assert.equal(connection.textContent, "На связи");
-  assert.match(pool.children[0].textContent, /42 мс/);
+  const [identity, latency] = pool.children[0].children;
+  assert.equal(identity.children[0].textContent, "Frankfurt #1");
+  assert.equal(identity.children[1].children[0].textContent, "Германия");
+  assert.equal(pool.children[0].dataset.selected, "true");
+  assert.match(latency.children[0].textContent, /42 мс/);
   router.value = "remote-fixture";
   router.onchange();
   assert.equal(connection.textContent, "Нет связи");
   assert.match(xray.textContent, /на момент снимка/);
-  assert.match(pool.children[0].textContent, /недоступен/);
+  assert.equal(pool.children[0].children[0].children[0].textContent, "Узел 1");
+  assert.match(pool.children[0].children[0].children[1].children[0].textContent, /недоступен/);
   assert.equal(timestamp.hidden, false);
 });
 
