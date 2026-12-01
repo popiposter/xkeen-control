@@ -2,7 +2,6 @@ package main
 
 import (
 	"math"
-	"net"
 	"regexp"
 	"strings"
 	"time"
@@ -63,9 +62,9 @@ func safeFleetRate(bytesPerSecond float64) float64 {
 }
 
 var fleetDisplayName = regexp.MustCompile(`^[\pL\pM\pN\pSo #().\[\]_+·–—-]+$`)
-var fleetRateUnit = regexp.MustCompile(`(?i)bit/s|бит/с`)
+var fleetRateUnit = strings.NewReplacer("bit/s", "bits", "бит/с", "bits")
 
-func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []string, state string, now time.Time, publicNodes []nodes.PublicNode) notifications.FleetObservation {
+func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []string, state string, now time.Time, identities map[string]nodes.ReportIdentity) notifications.FleetObservation {
 	observation := notifications.FleetObservation{
 		XrayRunning: running || native.APIReachable,
 		Observatory: native.ObservatoryReachable,
@@ -87,18 +86,10 @@ func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []stri
 	}
 	for i, tag := range tags {
 		member := notifications.FleetMember{State: "unobserved"}
-		for _, node := range publicNodes {
-			if node.OutboundTag != tag {
-				continue
-			}
-			member.CountryCode = node.CountryCode
-			name := nodes.ReportDisplayName(node)
-			host, _, _ := net.SplitHostPort(node.Address)
-			if len(name) <= 72 && fleetDisplayName.MatchString(fleetRateUnit.ReplaceAllString(name, "bits")) &&
-				(host == "" || !strings.Contains(strings.ToLower(name), strings.ToLower(host))) {
-				member.Name = name
-			}
-			break
+		identity := identities[tag]
+		member.CountryCode = identity.CountryCode
+		if len(identity.Name) <= 72 && fleetDisplayName.MatchString(fleetRateUnit.Replace(identity.Name)) {
+			member.Name = identity.Name
 		}
 		if native.ObservatoryReachable {
 			for _, health := range native.OutboundHealth {

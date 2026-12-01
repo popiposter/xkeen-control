@@ -46,10 +46,10 @@ func TestTelegramFleetProjectionUsesFreshPoolObservationsOnly(t *testing.T) {
 			{Tag: "proxy-external", Alive: true, DelayMS: 1, LastTry: now},
 		},
 	}
-	public := []nodes.PublicNode{
-		{Name: "Frankfurt #1", OutboundTag: "proxy-internal", CountryCode: "DE", Address: "edge.example:443"},
-		{Name: "Active edge.example", OutboundTag: "proxy-stale", CountryCode: "FI"},
-		{Name: "abcdef1234567890", OutboundTag: "proxy-down"},
+	public := map[string]nodes.ReportIdentity{
+		"proxy-internal": {Name: "Frankfurt 10 Gbit/s", CountryCode: "DE"},
+		"proxy-stale":    {Name: "Berlin 10 Mbit/ſ", CountryCode: "FI"},
+		"proxy-down":     {Name: "URL https://edge.example"},
 	}
 	got := telegramFleetObservation(false, native, []string{"proxy-internal", "proxy-stale", "proxy-down"}, "resolved", now, public)
 	if !got.XrayRunning || !got.Observatory || got.Selected != 1 || got.Pool[0].RTTMS != 42 ||
@@ -57,7 +57,7 @@ func TestTelegramFleetProjectionUsesFreshPoolObservationsOnly(t *testing.T) {
 		t.Fatalf("unexpected pool observation: %+v", got)
 	}
 	wire, _ := json.Marshal(got)
-	if got.Pool[0].Name != "Frankfurt #1" || got.Pool[0].CountryCode != "DE" || got.Pool[1].Name != "" ||
+	if got.Pool[0].Name != "Frankfurt 10 Gbit/s" || got.Pool[0].CountryCode != "DE" || got.Pool[1].Name != "" ||
 		got.Pool[1].CountryCode != "FI" || got.Pool[2].Name != "" {
 		t.Fatalf("unexpected public node identities: %+v", got.Pool)
 	}

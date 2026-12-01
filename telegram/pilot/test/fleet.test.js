@@ -75,16 +75,20 @@ test("foreign router identity, hidden fields, malformed and stale offers cannot 
 });
 
 test("the pool stores bounded names and country only from the pinned agent", async t => {
-  const { db, fleet } = fixture(t);
-  for (const name of ["active edge.example", "abcdef1234567890", "Ф".repeat(37), "hidden\u202e text", "vless://fixture"]) {
-    await fleet.receive(message(home, { pool: [{ state: "up", name, countryCode: "DE" }] }), now);
+  const { fleet } = fixture(t);
+  const unsafe = ["active edge.example", "abcdef1234567890", "Ф".repeat(37), "hidden\u202e text", "vless://fixture", "Berlin 10 Mbit/ſ"];
+  for (const [index, name] of unsafe.entries()) {
+    const observed = now + index * 61;
+    await fleet.receive(message(home, { pool: [{ state: "up", rttMs: 42, name, countryCode: "Europe" }] }, observed, 42 + index), observed);
+    const [snapshot] = await fleet.list(observed);
+    assert.equal(snapshot.observedAt, observed);
+    assert.deepEqual(snapshot.pool, [{ state: "up", rttMs: 42 }]);
   }
-  await fleet.receive(message(home, { pool: [{ state: "up", name: "Frankfurt", countryCode: "Europe" }] }), now);
-  assert.equal(db.all("SELECT * FROM fleet_snapshot").length, 0);
 
-  const pool = [{ state: "up", rttMs: 42, name: "🇩🇪 Frankfurt #1", countryCode: "DE" }, { state: "down", countryCode: "FI" }];
-  await fleet.receive(message(home, { pool }), now);
-  assert.deepEqual((await fleet.list(now))[0].pool, pool);
+  const observed = now + unsafe.length * 61;
+  const pool = [{ state: "up", rttMs: 42, name: "🇩🇪 Frankfurt 10 Gbit/s", countryCode: "DE" }, { state: "down", countryCode: "FI" }];
+  await fleet.receive(message(home, { pool }, observed, 42 + unsafe.length), observed);
+  assert.deepEqual((await fleet.list(observed))[0].pool, pool);
 });
 
 test("configuration binds each alias, router ID and peer once", () => {

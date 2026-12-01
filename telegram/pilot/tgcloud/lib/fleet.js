@@ -8,7 +8,7 @@ const unsafeName = /[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){
 
 function safeDisplayName(value) {
   return typeof value === "string" && value.length <= 72 && value === value.trim() &&
-    displayName.test(value.replace(/bit\/s|бит\/с/gi, "bits")) && !unsafeName.test(value) &&
+    displayName.test(value.replaceAll("bit/s", "bits").replaceAll("бит/с", "bits")) && !unsafeName.test(value) &&
     encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, "x").length <= 72;
 }
 
@@ -41,19 +41,20 @@ function parseSnapshot(message, pairing, now) {
       !poolStates.includes(value.poolState) || !Array.isArray(value.pool) || value.pool.length > 6 ||
       (value.poolState === "unavailable") !== (value.pool.length === 0) ||
       !Number.isInteger(value.selected) || value.selected < 0 || value.selected > value.pool.length) return null;
+  // Both runtimes encode the closed DTO without whitespace or arbitrary text.
+  // Round-tripping it rejects duplicate keys before optional fields are stripped.
+  if (JSON.stringify(value) !== raw) return null;
   for (const member of value.pool) {
     const fields = ["state"];
     for (const key of ["rttMs", "name", "countryCode"]) if (Object.hasOwn(member ?? {}, key)) fields.push(key);
     if (!exactFields(member, fields) ||
         !["up", "down", "unobserved"].includes(member.state) ||
         (!value.observatory && member.state !== "unobserved") ||
-        (fields.includes("rttMs") && (member.state !== "up" || !validId(member.rttMs) || member.rttMs > 60_000)) ||
-        (fields.includes("name") && !safeDisplayName(member.name)) ||
-        (fields.includes("countryCode") && (typeof member.countryCode !== "string" || !/^[A-Z]{2}$/.test(member.countryCode)))) return null;
+        (fields.includes("rttMs") && (member.state !== "up" || !validId(member.rttMs) || member.rttMs > 60_000))) return null;
+    if (fields.includes("name") && !safeDisplayName(member.name)) delete member.name;
+    if (fields.includes("countryCode") && (typeof member.countryCode !== "string" || !/^[A-Z]{2}$/.test(member.countryCode))) delete member.countryCode;
   }
-  // Both runtimes encode the closed DTO without whitespace or arbitrary text.
-  // Round-tripping it rejects duplicate keys before persistence.
-  return JSON.stringify(value) === raw ? value : null;
+  return value;
 }
 
 export function fleetStore(db, pairings = []) {

@@ -44,7 +44,7 @@ var (
 		{code: "IN", name: "India", flag: "🇮🇳", aliases: []string{"india", "ind"}},
 		{code: "KZ", name: "Kazakhstan", flag: "🇰🇿", aliases: []string{"kazakhstan", "kaz"}},
 		{code: "LV", name: "Latvia", flag: "🇱🇻", aliases: []string{"latvia", "lva"}},
-		{code: "NL", name: "Netherlands", flag: "🇳🇱", aliases: []string{"netherlands", "nld", "nl", "amsterdam", "ams"}},
+		{code: "NL", name: "Netherlands", flag: "🇳🇱", aliases: []string{"netherlands", "nld", "nl"}},
 		{code: "PL", name: "Poland", flag: "🇵🇱", aliases: []string{"poland", "pol", "pl"}},
 		{code: "RO", name: "Romania", flag: "🇷🇴", aliases: []string{"romania", "romanian", "rou", "румыния"}},
 		{code: "RU", name: "Russia", flag: "🇷🇺", aliases: []string{"russia", "russian", "rus", "россия", "рф"}},
@@ -176,7 +176,7 @@ func ReportLabel(node PublicNode, position int) string {
 			break
 		}
 	}
-	name := ReportDisplayName(node)
+	name := reportDisplayName(node.Name, node.Address)
 	if name == "" {
 		label := fmt.Sprintf("Node %d", position)
 		if found {
@@ -190,11 +190,9 @@ func ReportLabel(node PublicNode, position int) string {
 	return name
 }
 
-// ReportDisplayName returns the stored name only when suitable for an external
-// report. An empty result lets the caller supply a context-specific fallback.
-func ReportDisplayName(node PublicNode) string {
-	name := safeName(node.Name, "")
-	if genericNodeName.MatchString(name) || unsafeReportName.MatchString(name) || node.Address != "" && strings.Contains(strings.ToLower(name), strings.ToLower(node.Address)) {
+func reportDisplayName(value, address string) string {
+	name := safeName(value, "")
+	if genericNodeName.MatchString(name) || unsafeReportName.MatchString(name) || address != "" && strings.Contains(strings.ToLower(name), strings.ToLower(address)) {
 		return ""
 	}
 	return name
