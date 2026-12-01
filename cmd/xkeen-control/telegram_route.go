@@ -2,16 +2,16 @@ package main
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/popiposter/xkeen-control/internal/xrayapi"
 )
 
-// telegramRoute returns the notification route check: it makes sure Xray
-// holds the panel's Telegram rule (re-adding it after an Xray restart wiped
-// runtime rules) and reports whether Bot API requests may use Xray's local
-// proxy. Without the rule they go direct.
+// telegramRoute ensures Xray holds the shared Telegram rule and restores it
+// after Xray restarts. It reports whether Bot API requests may use Xray's
+// local proxy. Requests go direct when Xray cannot establish an effective rule.
 func telegramRoute(control xrayapi.RoutingController) func(context.Context) bool {
 	var mu sync.Mutex
 	return func(parent context.Context) bool {
@@ -22,23 +22,33 @@ func telegramRoute(control xrayapi.RoutingController) func(context.Context) bool
 		defer mu.Unlock()
 		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 		defer cancel()
-		found, err := telegramRoutePresent(ctx, control)
-		if err != nil {
+		ready, canInstall := telegramRouteState(ctx, control)
+		if !canInstall {
+			return ready
+		}
+		if control.AddRule(ctx, xrayapi.NotifyRule(), true) != nil {
 			return false
 		}
-		return found || control.AddRule(ctx, xrayapi.NotifyRule(), true) == nil
+		// A measurement may have appended its probe rule before this add.
+		ready, _ = telegramRouteState(ctx, control)
+		return ready
 	}
 }
 
-func telegramRoutePresent(ctx context.Context, control xrayapi.RoutingController) (bool, error) {
+func telegramRouteState(ctx context.Context, control xrayapi.RoutingController) (ready, canInstall bool) {
 	rules, err := control.ListRules(ctx)
 	if err != nil {
-		return false, err
+		return false, false
 	}
+	// Xray returns rules in match order. A preceding probe rule routes the
+	// whole probe inbound through the individual measurement target.
 	for _, rule := range rules {
 		if rule.RuleTag == xrayapi.NotifyRuleTag {
-			return true, nil
+			return true, false
+		}
+		if strings.HasPrefix(rule.RuleTag, xrayapi.ProbeRuleTagPrefix) {
+			return false, false
 		}
 	}
-	return false, nil
+	return false, true
 }

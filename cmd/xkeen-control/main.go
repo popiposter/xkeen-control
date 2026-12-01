@@ -293,8 +293,8 @@ func main() {
 	collector.SetBuildInfo(buildinfo.Current())
 	updateManager := panelupdate.NewManager(panelupdate.Config{Current: buildinfo.Current(), Lifecycle: panelLifecycle})
 	notificationService := notifications.NewService()
-	// Telegram is often blocked for the router's own traffic: send through
-	// the node pool via Xray's local proxy whenever its rule is in place.
+	// Share one route manager for the panel's Telegram traffic through the
+	// node pool, including restoration of the runtime rule after Xray restarts.
 	notificationRoute := telegramRoute(xrayReader)
 	notificationService.SetRoute(notificationRoute)
 	panelNotifyScheduler := panelupdate.NewNotifyScheduler(panelupdate.NotifySchedulerConfig{
@@ -408,13 +408,7 @@ func main() {
 		go dnsIntegration.Run(runtimeContext)
 		go qualitySchedule.Run(runtimeContext)
 		panelNotifyScheduler.Start(runtimeContext)
-		fleetRoute := func(ctx context.Context) bool {
-			routeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			defer cancel()
-			found, _ := telegramRoutePresent(routeCtx, xrayReader)
-			return found
-		}
-		go notifications.RunFleet(runtimeContext, fleetRoute, func(ctx context.Context) notifications.FleetObservation {
+		go notifications.RunFleet(runtimeContext, notificationRoute, func(ctx context.Context) notifications.FleetObservation {
 			poolCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			pool, state := qualityService.ObservePool(poolCtx)
 			cancel()

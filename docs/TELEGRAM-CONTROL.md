@@ -12,10 +12,11 @@ blocked there. Before every Bot API request the panel makes sure Xray holds one
 runtime routing rule, `xkeen-control-notify`: exactly `api.telegram.org` from
 the loopback `probe` HTTP inbound to the `bal-proxy` balancer. It then sends
 through `127.0.0.1:10808`, so the request leaves through the node pool; TLS is
-still verified for api.telegram.org. An Xray restart drops runtime rules and the
-next request adds it again. If the Xray API is unreachable or refuses the rule,
-the request goes direct. The rule is encoded for both Xray domain layouts
-(before and after v26.9's geodata `DomainRule`).
+still verified for api.telegram.org. An Xray restart drops runtime rules. The
+next request restores the rule once the probe inbound is available. If an
+earlier measurement rule shadows the Telegram rule or the route cannot be
+confirmed through the Xray API, the request goes direct. The rule is encoded for
+both Xray domain layouts (before and after v26.9's geodata `DomainRule`).
 
 | Command | Behavior |
 | --- | --- |
