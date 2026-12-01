@@ -8,10 +8,9 @@ import (
 	"github.com/popiposter/xkeen-control/internal/xrayapi"
 )
 
-// telegramRoute returns the notification route check: it makes sure Xray
-// holds the panel's Telegram rule (re-adding it after an Xray restart wiped
-// runtime rules) and reports whether Bot API requests may use Xray's local
-// proxy. Without the rule they go direct.
+// telegramRoute ensures Xray holds the shared Telegram rule and restores it
+// after Xray restarts. It reports whether Bot API requests may use Xray's
+// local proxy. Without the rule they go direct.
 func telegramRoute(control xrayapi.RoutingController) func(context.Context) bool {
 	var mu sync.Mutex
 	return func(parent context.Context) bool {
