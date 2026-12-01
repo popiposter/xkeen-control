@@ -4,13 +4,13 @@ This is the current sequencing/status authority. Issues contain detailed task co
 
 ## Current state (2026-12-01)
 
-Signed stable [v0.4.30](RELEASES.md) is published from independently reviewed
-source `7f5e4559ce3af86a3cafd410e8e826c2b13eb4cf` and installed-verified on
+Signed stable [v0.4.31](RELEASES.md) is published from independently reviewed
+source `33db9bc196bccb290baab1301b8f6162a6d726da` and installed-verified on
 KN1811. [#255](https://github.com/popiposter/xkeen-control/issues/255) delivers
 opt-in Telegram fleet monitoring and measure-only quality comparisons in the
-private Mini App. KN1811 delivered two fresh read-only snapshots through the
-restored Telegram route. The Mini App showed Xray running and six available
-pool nodes. The second physical router and the Mini App measurement remain open.
+private Mini App. A fresh KN1811 read-only snapshot showed names, countries and
+latency for all six available nodes, with the Xray selection highlighted. The
+second physical router and the Mini App measurement remain open.
 
 ### Most recent subscription qualification (2026-11-29)
 
