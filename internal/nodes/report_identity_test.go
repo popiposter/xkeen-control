@@ -46,3 +46,30 @@ func TestReportIdentitiesProtectSubscriptionURLComponents(t *testing.T) {
 		})
 	}
 }
+
+func TestReportIdentitiesProtectPrivateTransportRouteComponents(t *testing.T) {
+	cases := []struct {
+		label   string
+		profile VLESS
+	}{
+		{"Berlin mQ7vK3R9zT2yZsP", VLESS{Network: "xhttp", Path: "/mQ7vK3R9zT2yZsP/stream"}},
+		{"Berlin opaque+key", VLESS{Network: "ws", Path: "/stream?opaque+key"}},
+		{"Berlin seekkey", VLESS{SpiderX: "/probe/%73eekkey/page"}},
+		{"Berlin matrixkey", VLESS{Network: "ws", Path: "/stream;sid=matrixkey"}},
+		{"Berlin servicekey", VLESS{Network: "grpc", ServiceName: "route/servicekey"}},
+		{"Berlin qz", VLESS{ServerName: "qz"}},
+		{"Berlin any", VLESS{SpiderX: "/probe?key=invalid;opaque"}},
+	}
+	for _, item := range cases {
+		t.Run(item.label, func(t *testing.T) {
+			// These values belong to a different profile in the same registry.
+			registry := Registry{Nodes: []Node{
+				{ID: "fixture-one", OutboundTag: "first", Name: item.label, VLESS: VLESS{Host: "germany.fixture.test"}},
+				{ID: "fixture-two", OutboundTag: "second", Name: "Second", VLESS: item.profile},
+			}}
+			if got := registry.reportIdentities([]string{"first"})["first"]; got != (ReportIdentity{CountryCode: "DE"}) {
+				t.Fatalf("expected the safe country without a name, got %+v", got)
+			}
+		})
+	}
+}
