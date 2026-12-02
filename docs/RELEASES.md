@@ -2,6 +2,37 @@
 
 ## Current release
 
+Signed stable [v0.4.32](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.32)
+was published on 2026-12-02 from independently reviewed
+[PR #262](https://github.com/popiposter/xkeen-control/pull/262) and exact merged
+source `fb1d1debc8b55c753b18d56583591f6e476c4b58`, tree
+`3444b0c440f94ff2c969f106f97545d7bb7011e1`, source epoch `1796212260`.
+Local FULL passed on exact reviewed HEAD
+`1636cc7f64e448a911408587d2ba0038b29bffb8`, which has the same tree.
+
+Protected [run #46875508529](https://github.com/popiposter/xkeen-control/actions/runs/46875508529)
+passed hosted qualification and signed publication. Ten fresh public downloads
+passed both pinned-key signatures, both signed asset inventories and all nine
+checksums. Static ARM64 and MIPS soft-float checks passed. The published MIPS
+binary reported the exact stable version and source under emulation.
+
+| Binary | Bytes | SHA256 |
+| --- | ---: | --- |
+| linux/arm64 | 16,711,840 | `0af1057b0b677d3259c391ce49e07d430f8ba77e9ed7db6447fb2fe4674e19e5` |
+| linux/mipsle soft-float | 19,267,775 | `c6c5c39e2bcdb92a591b92b6b7e5af9f811eef359def53a3fdaf59d4faade048` |
+
+The compatible Telegram receiver and Mini App were deployed first. Served
+assets matched the reviewed files, and both routers delivered fresh read-only
+snapshots. KN1810 reached `installed-verified` with the signed MIPS binary and
+the previous release retained. Its Xray process, native configuration, node
+registry and fleet authority matched the pre-update snapshot. After installation
+the authenticated Mini App showed both routers online with six available pool
+nodes each. The named ranking is covered with synthetic results. Live named
+ranking and the KN1811 v0.4.32 installation remain open in
+[#255](https://github.com/popiposter/xkeen-control/issues/255).
+
+## Historical stable 0.4.31
+
 Signed stable [v0.4.31](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.31)
 was published on 2026-12-01 from independently reviewed
 [PR #260](https://github.com/popiposter/xkeen-control/pull/260) and exact merged

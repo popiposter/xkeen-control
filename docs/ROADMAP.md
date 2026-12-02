@@ -2,15 +2,16 @@
 
 This is the current sequencing/status authority. Issues contain detailed task contracts; historical milestone logs are [archived](archive/README.md).
 
-## Current state (2026-12-01)
+## Current state (2026-12-02)
 
-Signed stable [v0.4.31](RELEASES.md) is published from independently reviewed
-source `33db9bc196bccb290baab1301b8f6162a6d726da` and installed-verified on
-KN1811. [#255](https://github.com/popiposter/xkeen-control/issues/255) delivers
-opt-in Telegram fleet monitoring and measure-only quality comparisons in the
-private Mini App. A fresh KN1811 read-only snapshot showed names, countries and
-latency for all six available nodes, with the Xray selection highlighted. The
-second physical router and the Mini App measurement remain open.
+Signed stable [v0.4.32](RELEASES.md) is published from independently reviewed
+source `fb1d1debc8b55c753b18d56583591f6e476c4b58` and installed-verified on
+KN1810. The private Telegram Mini App shows fresh read-only snapshots from
+both routers, with names, countries and latency for six available nodes each.
+One bounded Mini App measurement on KN1810 tested 18 speed candidates and
+returned 17 successful results (45 MiB). The v0.4.32 ranking adds names and
+country hints to new results. KN1811 installation and a live named result remain
+open in [#255](https://github.com/popiposter/xkeen-control/issues/255).
 
 ### Most recent subscription qualification (2026-11-29)
 
@@ -228,9 +229,9 @@ No new native admission protocol, panel restart supervisor, component updater or
 
 [#255 Telegram fleet control](https://github.com/popiposter/xkeen-control/issues/255)
 has shipped a Serverless operator bot and Mini App in v0.4.29. The private
-bot-to-bot round trip passed on separate test bots. KN1811 read-only snapshots
-passed with v0.4.30. Two-router read-only observation precedes the bounded
-Mini App measurement. See the
+bot-to-bot round trip passed on separate test bots. Two-router read-only
+observation and one bounded Mini App measurement passed. The named ranking
+ships in v0.4.32. See the
 [architecture plan](../plan/architecture-telegram-fleet-v1.md).
 
 ## How to use plans
