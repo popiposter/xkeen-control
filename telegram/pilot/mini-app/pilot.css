@@ -112,8 +112,9 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--focus); ou
 
 #quality { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 #quality-status, dialog p { margin: .5rem 0 .7rem; color: var(--muted); font-size: .85rem; }
-#quality-results { padding-inline-start: 1.25rem; font-size: .84rem; }
-#quality-results:empty { display: none; }
+#quality-results { margin: .45rem 0 .75rem; }
+.quality-row { grid-template-columns: minmax(0, 1fr); gap: .24rem; }
+.quality-metrics { margin-top: 0; color: var(--text); font-size: .78rem; }
 #start-quality, #start-quality:enabled:hover, dialog button[value="start"], dialog button[value="start"]:hover { background: var(--accent); border-color: transparent; color: var(--canvas); }
 #start-quality:enabled:hover, dialog button[value="start"]:hover { filter: brightness(.94); }
 #start-quality:disabled { background: var(--line); color: var(--muted); }

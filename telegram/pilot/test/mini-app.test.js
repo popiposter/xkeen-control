@@ -134,6 +134,31 @@ test("speed test sends only after naming and confirming the selected router", ()
   assert.equal(start.disabled, true);
 });
 
+test("speed ranking pairs a country and name with their metrics and keeps older rows readable", () => {
+  const { "quality-results": results } = openApp({
+    initData: "synthetic",
+    ready() {},
+    Serverless: {
+      call(_name, _input, callback) {
+        callback(null, { routers: [{
+          routerId: "home-fixture", alias: "Дом", connection: "online", xrayRunning: true, qualityEnabled: true,
+          quality: { state: "completed", probed: 4, eligible: 4, measured: 2, candidates: [
+            { name: "Frankfurt #1", countryCode: "DE", rttMs: 42, downloadMbps: 75.5, uploadMbps: 12 },
+            { rttMs: 57 }
+          ] }
+        }] });
+      }
+    }
+  });
+  const [identity, metrics] = results.children[0].children;
+  assert.equal(identity.children[0].textContent, "Frankfurt #1");
+  assert.deepEqual(identity.children[1].children.map(node => node.textContent), ["#1", "Германия"]);
+  assert.deepEqual(metrics.children.map(node => node.textContent), ["42 мс", "загрузка 75.5 Мбит/с", "отдача 12 Мбит/с"]);
+  const [legacy] = results.children[1].children;
+  assert.equal(legacy.children[0].textContent, "Узел 2");
+  assert.deepEqual(legacy.children[1].children.map(node => node.textContent), ["#2"]);
+});
+
 test("Mini App reads the current result and discards a late response", () => {
   const requests = [];
   const { status, timestamp, refresh, timers } = openApp({

@@ -12,7 +12,7 @@ import (
 	"github.com/popiposter/xkeen-control/internal/xrayapi"
 )
 
-func telegramFleetQuality(status nativequality.Status, generation uint64) notifications.FleetQuality {
+func telegramFleetQuality(status nativequality.Status, generation uint64, readIdentities func([]string) (map[string]nodes.ReportIdentity, error)) notifications.FleetQuality {
 	result := notifications.FleetQuality{State: "unknown", Candidates: []notifications.FleetQualityCandidate{}}
 	if generation != status.Generation {
 		return result
@@ -28,6 +28,7 @@ func telegramFleetQuality(status nativequality.Status, generation uint64) notifi
 		}
 	case "completed", "consumed":
 		result.State = "completed"
+		tags := make([]string, 0, notifications.FleetMaxPool)
 		for _, ranked := range status.Ranking {
 			for _, candidate := range status.Progress.Candidates {
 				if candidate.Tag != ranked.Tag || !candidate.Valid {
@@ -38,10 +39,21 @@ func telegramFleetQuality(status nativequality.Status, generation uint64) notifi
 					DownloadMbps: safeFleetRate(candidate.DownloadBPS),
 					UploadMbps:   safeFleetRate(candidate.UploadBPS),
 				})
+				tags = append(tags, candidate.Tag)
 				break
 			}
 			if len(result.Candidates) >= notifications.FleetMaxPool {
 				break
+			}
+		}
+		if len(tags) > 0 {
+			identities, err := readIdentities(tags)
+			if err == nil {
+				for i, tag := range tags {
+					identity := safeFleetIdentity(identities[tag])
+					result.Candidates[i].Name = identity.Name
+					result.Candidates[i].CountryCode = identity.CountryCode
+				}
 			}
 		}
 	case "failed", "deferred", "cancelled":
@@ -64,6 +76,13 @@ func safeFleetRate(bytesPerSecond float64) float64 {
 var fleetDisplayName = regexp.MustCompile(`^[\pL\pM\pN\pSo #().\[\]_+·–—-]+$`)
 var fleetRateUnit = strings.NewReplacer("bit/s", "bits", "бит/с", "bits")
 
+func safeFleetIdentity(identity nodes.ReportIdentity) nodes.ReportIdentity {
+	if len(identity.Name) > 72 || !fleetDisplayName.MatchString(fleetRateUnit.Replace(identity.Name)) {
+		identity.Name = ""
+	}
+	return identity
+}
+
 func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []string, state string, now time.Time, identities map[string]nodes.ReportIdentity) notifications.FleetObservation {
 	observation := notifications.FleetObservation{
 		XrayRunning: running || native.APIReachable,
@@ -85,11 +104,11 @@ func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []stri
 		selectedTag = native.Balancer.Override
 	}
 	for i, tag := range tags {
-		member := notifications.FleetMember{State: "unobserved"}
-		identity := identities[tag]
-		member.CountryCode = identity.CountryCode
-		if len(identity.Name) <= 72 && fleetDisplayName.MatchString(fleetRateUnit.Replace(identity.Name)) {
-			member.Name = identity.Name
+		identity := safeFleetIdentity(identities[tag])
+		member := notifications.FleetMember{
+			State:       "unobserved",
+			Name:        identity.Name,
+			CountryCode: identity.CountryCode,
 		}
 		if native.ObservatoryReachable {
 			for _, health := range native.OutboundHealth {

@@ -14,7 +14,7 @@ import (
 const FleetAuthorityPath = "/opt/etc/xkeen-control/secrets/telegram-fleet.json"
 const fleetPrefix = "xkeen-fleet-v1:"
 const FleetMaxPool = 6
-const fleetLimit = 2048
+const fleetLimit = 2304
 
 var fleetID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,23}$`)
 

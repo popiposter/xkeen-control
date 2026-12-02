@@ -20,6 +20,8 @@ type FleetQualityCandidate struct {
 	RTTMS        int64   `json:"rttMs,omitempty"`
 	DownloadMbps float64 `json:"downloadMbps,omitempty"`
 	UploadMbps   float64 `json:"uploadMbps,omitempty"`
+	Name         string  `json:"name,omitempty"`
+	CountryCode  string  `json:"countryCode,omitempty"`
 }
 
 type FleetQuality struct {
