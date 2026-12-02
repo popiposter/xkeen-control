@@ -163,7 +163,6 @@ function showQuality(router) {
   qualityResults.replaceChildren();
   recommendation.hidden = !router?.quality?.candidates?.length;
   startQuality.disabled = true;
-  showApply(router);
   if (qualityPanel.hidden) return;
   const result = router.quality;
   const active = ["requested", "rtt", "speed"].includes(result?.state);
@@ -451,6 +450,7 @@ function showRouter() {
   if (observed && router.connection !== "online") summary.textContent += " · последние известные данные";
   showPool(members, router?.selected);
   showQuality(router);
+  showApply(router);
   showSubscriptions(router);
 }
 

@@ -151,6 +151,54 @@ func TestConfigApplyExitZeroWithSameProcessIsUnknownAndNeverAutomaticallyRollsBa
 	}
 }
 
+func TestCheckedConfigApplyRechecksSavedGenerationAfterPolicy(t *testing.T) {
+	for _, drift := range []string{"files", "pending-job"} {
+		t.Run(drift, func(t *testing.T) {
+			e := editorFixture(t, "exit 0\n")
+			e.ProcRoot = t.TempDir()
+			e.Lease = authority.NewLease()
+			configProcessFixture(t, e, "101", "500")
+			ctx := t.Context()
+			before, err := e.Snapshot(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest, err := e.SaveField(ctx, before.Digest, "dns", "queryStrategy", "UseIPv4")
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := testNativeJobs(t, "exit 0\n")
+			m.Lease = e.Lease
+			m.startTerminal = func(*exec.Cmd, bool) (*os.File, error) {
+				t.Fatal("external drift reached native restart")
+				return nil, ErrJob
+			}
+			called := false
+			_, err = m.ApplyConfigsChecked("owner", e, digest, func(context.Context) error {
+				called = true
+				pending, err := e.readPending()
+				if err != nil || pending == nil || pending.ApplyState != "running" {
+					t.Fatal("checked Apply did not prepare a job", err)
+				}
+				if drift == "pending-job" {
+					pending.ApplyID = strings.Repeat("a", 32)
+					return e.writeGeneration("pending.json", pending)
+				}
+				return os.WriteFile(filepath.Join(e.Dir, "02_dns.json"), []byte(`{"dns":{"queryStrategy":"UseIPv6"}}`), 0600)
+			})
+			if !called || err == nil {
+				t.Fatal("external drift was not refused", err)
+			}
+			if drift == "files" {
+				w, err := e.Workspace(ctx)
+				if err != nil || w.Pending == nil || !w.Pending.Drift || w.Pending.ApplyState != "failed" {
+					t.Fatal("changed files were not preserved as pending drift", err, w.Pending)
+				}
+			}
+		})
+	}
+}
+
 func TestConfigApplyRejectsAlternateConfigSourceAndUnreadableProcess(t *testing.T) {
 	e := editorFixture(t, "exit 0\n")
 	e.ProcRoot = t.TempDir()

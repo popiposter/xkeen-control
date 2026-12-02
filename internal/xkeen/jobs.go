@@ -224,8 +224,19 @@ func (m *Jobs) startWithPolicy(owner string, r CommandRequest, editor *ConfigEdi
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), spec.limit)
+	command := exec.Command(m.Binary, args...)
+	for _, e := range withEntwarePath(os.Environ()) {
+		if !strings.HasPrefix(e, "XKEEN_FOREGROUND=") && !strings.HasPrefix(e, "XKEEN_GATE_") && !strings.HasPrefix(e, "TERM=") {
+			command.Env = append(command.Env, e)
+		}
+	}
+	command.Env = append(command.Env, "XKEEN_FOREGROUND=1", "TERM=xterm-256color")
 	if policyCheck != nil {
-		if err := policyCheck(ctx); err != nil {
+		checkErr := policyCheck(ctx)
+		if checkErr == nil && editor != nil {
+			checkErr = editor.verifyPreparedApply(ctx, baseline, j.id)
+		}
+		if checkErr != nil {
 			cancel()
 			j.state = "failed"
 			m.job = j
@@ -240,13 +251,6 @@ func (m *Jobs) startWithPolicy(owner string, r CommandRequest, editor *ConfigEdi
 			return JobView{}, ErrJob
 		}
 	}
-	command := exec.Command(m.Binary, args...)
-	for _, e := range withEntwarePath(os.Environ()) {
-		if !strings.HasPrefix(e, "XKEEN_FOREGROUND=") && !strings.HasPrefix(e, "XKEEN_GATE_") && !strings.HasPrefix(e, "TERM=") {
-			command.Env = append(command.Env, e)
-		}
-	}
-	command.Env = append(command.Env, "XKEEN_FOREGROUND=1", "TERM=xterm-256color")
 	terminal, err := m.startTerminal(command, spec.Interactive)
 	if err != nil {
 		cancel()

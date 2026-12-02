@@ -239,6 +239,27 @@ test("pool apply previews the named router and dispatches only after matching co
   assert.match(view["apply-status"].textContent, /применён и проверен/);
 });
 
+test("a router's apply outcome stays visible after measurement is disabled", () => {
+  const view = openApp({
+    initData: "synthetic", ready() {},
+    Serverless: {
+      call(_method, _input, reply) {
+        reply(null, { routers: [
+          { routerId: "home-fixture", alias: "Дом", connection: "online", qualityEnabled: false,
+            apply: { issuedAt: 123, state: "inspection-required" } },
+          { routerId: "remote-fixture", alias: "Дача", connection: "online", qualityEnabled: false }
+        ] });
+      }
+    }
+  });
+  assert.equal(view.quality.hidden, true);
+  assert.equal(view["apply-status"].hidden, false);
+  assert.match(view["apply-status"].textContent, /Проверьте конфигурацию и журнал/);
+  view.router.value = "remote-fixture";
+  view.router.onchange();
+  assert.equal(view["apply-status"].hidden, true);
+});
+
 test("Mini App switches between distinct router snapshots", () => {
   const { fleet, router, connection, xray, pool, timestamp } = openApp({
     initData: "synthetic",

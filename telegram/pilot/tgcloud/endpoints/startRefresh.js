@@ -13,5 +13,5 @@ export default async function startRefresh(input, ctx) {
     throw new EndpointError("Выберите роутер для обновления подписок.", { code: "INVALID_ROUTER" });
   }
   const pairs = config.routers ?? [];
-  return requestRefresh(db, api, pairs, await fleetStore(db, pairs).list(now), input.routerId, now);
+  return requestRefresh(db, api, pairs, await fleetStore(db, pairs, config.operatorUserId).list(now), input.routerId, now);
 }

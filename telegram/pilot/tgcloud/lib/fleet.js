@@ -1,7 +1,7 @@
 import { fresh, privateMessage, stripUnsafeNodeIdentity, utf8Length, validId } from "./protocol.js";
 import { projectedQuality, validQuality, validQualityEpoch } from "./quality.js";
 import { projectedRefresh, validRefresh } from "./refresh.js";
-import { projectedApply, retainApplyResult, validApply, validApplyOffer } from "./apply.js";
+import { listApplyRequests, projectedApply, retainApplyResult, validApply, validApplyOffer } from "./apply.js";
 
 const prefix = "xkeen-fleet-v1:";
 const fleetLimit = 3584;
@@ -97,7 +97,7 @@ function parseSnapshot(message, pairing, now) {
   return value;
 }
 
-export function fleetStore(db, pairings = []) {
+export function fleetStore(db, pairings = [], operatorUserId) {
   async function pruneAlerts(now) {
     // Both authenticated reads and valid snapshots prune every slot, including
     // offline and removed peers. Recheck the current rows in the SQL statement.
@@ -179,15 +179,17 @@ export function fleetStore(db, pairings = []) {
       const refreshRequests = rows.some(row => validQualityEpoch(JSON.parse(row.body).refreshEpoch))
         ? await db.all("SELECT * FROM fleet_refresh_request WHERE slot BETWEEN 1 AND 8")
         : [];
-      const applyRequests = rows.some(row => {
-        const snapshot = JSON.parse(row.body);
-        return snapshot.applyOffer || snapshot.apply;
-      }) ? await db.all("SELECT * FROM fleet_apply_request WHERE slot BETWEEN 1 AND 8") : [];
+      const applyRequests = await listApplyRequests(db, operatorUserId);
       return pairings.map((pairing, index) => {
         const row = rows.find(row => row.slot === index + 1 && row.router_id === pairing.routerId &&
           row.agent_id === pairing.agentBotId);
         const detail = { routerId: pairing.routerId, alias: pairing.alias };
-        if (!row) return { ...detail, connection: "awaiting" };
+        const apply = applyRequests.find(request => request.slot === index + 1 && request.agent_id === pairing.agentBotId &&
+          request.router_id === pairing.routerId);
+        if (!row) {
+          const outcome = projectedApply({}, apply, now);
+          return outcome ? { ...detail, connection: "awaiting", apply: outcome } : { ...detail, connection: "awaiting" };
+        }
         const age = Math.max(0, now - row.received_at);
         const connection = age > 180 ? "offline" : now - row.observed_at > 120 ? "stale" : "online";
         const snapshot = JSON.parse(row.body);
@@ -195,8 +197,6 @@ export function fleetStore(db, pairings = []) {
         const request = requests.find(request => request.slot === row.slot && request.agent_id === row.agent_id &&
           request.router_id === row.router_id);
         const refresh = refreshRequests.find(request => request.slot === row.slot && request.agent_id === row.agent_id &&
-          request.router_id === row.router_id);
-        const apply = applyRequests.find(request => request.slot === row.slot && request.agent_id === row.agent_id &&
           request.router_id === row.router_id);
         const quality = projectedQuality(snapshot, request, now);
         const applyOffer = quality?.state === "completed" &&

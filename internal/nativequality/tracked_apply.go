@@ -25,6 +25,7 @@ type trackedApplyPlan struct {
 	preparedRecommendation
 	TrackedApplyPreview
 	digest, process string
+	validUntil      time.Time
 }
 
 func (s *Service) PreviewTrackedApply(ctx context.Context, generation uint64) TrackedApplyPreview {
@@ -74,6 +75,15 @@ func (s *Service) trackedApplyPlanLocked(ctx context.Context, generation uint64)
 	}
 	plan.preparedRecommendation = prepared
 	plan.Before, plan.After = before, prepared.selected
+	age := s.stageAge()
+	plan.validUntil = s.result.CompletedAt.Add(age)
+	if s.result.Sweep {
+		for _, candidate := range s.result.Candidates {
+			if expiry := candidate.SampledAt.Add(age); expiry.Before(plan.validUntil) {
+				plan.validUntil = expiry
+			}
+		}
+	}
 	plan.process, err = s.Editor.ReadConfigProcess(ctx)
 	if err != nil || plan.process == "" || !s.trackedApplyRuntime(ctx, plan) {
 		return trackedApplyPlan{}, ErrUnavailable
@@ -172,7 +182,8 @@ func (s *Service) runTrackedApply(ctx context.Context, cancel context.CancelFunc
 	guard := func(ctx context.Context) error {
 		check, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		if !authorize() || s.Probe.Blocked() || !s.trackedApplyRuntime(check, plan) || !authorize() || check.Err() != nil {
+		if !authorize() || s.Probe.Blocked() || !s.trackedApplyRuntime(check, plan) ||
+			s.Resources.CheckConflict() != nil || !authorize() || !time.Now().Before(plan.validUntil) || check.Err() != nil {
 			return errTrackedApplyRefused
 		}
 		return nil

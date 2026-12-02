@@ -81,5 +81,6 @@ The router matches the exact recommendation and rechecks local authorisation,
 current files and runtime, pending state, manual override and the inspection
 fence. The existing editor and native job own the joint routing and Observatory
 apply. The Mini App reports success after independent file and runtime readback.
+The same paired operator can see the outcome after either capability is disabled.
 An uncertain result requires inspection through separate management access.
 See the [pilot deployment and rollback guide](../telegram/pilot/README.md#применение-пула-из-рейтинга).

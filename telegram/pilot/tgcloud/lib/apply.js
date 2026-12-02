@@ -31,6 +31,19 @@ export function projectedApply(snapshot, request, now) {
     ? "requested" : "unknown" };
 }
 
+export async function listApplyRequests(db, owner) {
+  if (!validId(owner)) return [];
+  // The receiver and endpoints can be live before the additive migration.
+  // An old sender still needs to see any persisted outcome after that migration.
+  const [table] = await db.all("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'fleet_apply_request'");
+  if (!table) return [];
+  return db.all(
+    `SELECT slot, router_id, agent_id, ranked_at, epoch, issued_at, state FROM fleet_apply_request
+     WHERE slot BETWEEN 1 AND 8 AND owner_id = :owner`,
+    { ":owner": owner }
+  );
+}
+
 export async function retainApplyResult(db, slot, pair, snapshot) {
   if (!terminal.includes(snapshot.apply?.state)) return;
   await db.run(

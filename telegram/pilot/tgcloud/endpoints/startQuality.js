@@ -13,6 +13,6 @@ export default async function startQuality(input, ctx) {
     throw new EndpointError("Выберите роутер для проверки.", { code: "INVALID_ROUTER" });
   }
   const pairings = config.routers ?? [];
-  const view = await fleetStore(db, pairings).list(now);
+  const view = await fleetStore(db, pairings, config.operatorUserId).list(now);
   return requestQuality(db, api, pairings, view, input.routerId, now);
 }

@@ -17,7 +17,7 @@ export default async function poolApply(input, ctx) {
   const pairs = config.routers ?? [];
   const slot = pairs.findIndex(pair => pair.routerId === input.routerId);
   if (slot < 0) return { state: "unavailable" };
-  const router = (await fleetStore(db, pairs).list(now)).find(router => router.routerId === input.routerId);
+  const router = (await fleetStore(db, pairs, config.operatorUserId).list(now)).find(router => router.routerId === input.routerId);
   return input.ref
     ? previewApply(db, pairs[slot], slot, router, config.operatorUserId, input.ref, now)
     : confirmApply(db, api, pairs[slot], slot, router, config.operatorUserId, input.token, now);

@@ -42,9 +42,12 @@ function fixture(t, withApply = false) {
     expires_at INTEGER NOT NULL, issued_at INTEGER NOT NULL, state TEXT NOT NULL)`);
   const db = {
     run(sql, params) { return { rowsAffected: sqlite.prepare(sql).run(params).changes }; },
-    all(sql) { return sqlite.prepare(sql).all(); }
+    all(sql, params) {
+      const statement = sqlite.prepare(sql);
+      return params ? statement.all(params) : statement.all();
+    }
   };
-  return { db, fleet: fleetStore(db, [home, remote]) };
+  return { db, fleet: fleetStore(db, [home, remote], 42) };
 }
 
 test("apply requires one exact operator and router confirmation and retains the verified outcome", async t => {
@@ -103,6 +106,19 @@ test("apply requires one exact operator and router confirmation and retains the 
   assert.equal(settled.applyOffer, undefined);
   assert.equal(other.apply, undefined);
   assert.equal(db.all("SELECT state FROM fleet_apply_request")[0].state, "applied");
+
+  const ambiguous = await previewApply(db, remote, 1, away, owner, ref, now + 8);
+  assert.equal((await confirmApply(db, api, remote, 1, away, owner, ambiguous.token, now + 9)).state, "unknown");
+  await fleet.receive(message(home, {}, now + 121, 45), now + 121);
+  await fleet.receive(message(remote, {}, now + 121, 45), now + 121);
+  const afterOptOut = await fleet.list(now + 121);
+  assert.equal(afterOptOut[0].qualityEnabled, false);
+  assert.deepEqual(afterOptOut[0].apply, { issuedAt: claimedAt, state: "applied" });
+  assert.deepEqual(afterOptOut[1].apply, { issuedAt: now + 9, state: "unknown" });
+  assert.equal((await fleetStore(db, [home, remote], owner + 1).list(now + 121))[0].apply, undefined);
+  const replacement = { ...home, agentBotId: 105 };
+  await fleetStore(db, [replacement, remote]).receive(message(replacement, {}, now + 161, 46), now + 161);
+  assert.equal((await fleetStore(db, [replacement, remote], owner).list(now + 161))[0].apply, undefined);
 });
 
 test("malformed pool offer is rejected and an overtaken preview cannot dispatch", async t => {

@@ -18,7 +18,7 @@ import (
 )
 
 func TestTrackedApplyRequiresExactPreviewAndVerifiedNativeOutcome(t *testing.T) {
-	for _, mode := range []string{"applied", "override", "config-drift", "runtime-mismatch", "revoke-before-save", "revoke-before-restart", "inspection-required"} {
+	for _, mode := range []string{"applied", "override", "config-drift", "runtime-mismatch", "revoke-before-save", "revoke-before-restart", "benchmark-before-restart", "inspection-required"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _, digest, dir := sweepFixture(t, true)
 			s.Probe = c1.NewProbeRouter(nil)
@@ -68,6 +68,15 @@ func TestTrackedApplyRequiresExactPreviewAndVerifiedNativeOutcome(t *testing.T) 
 			case "revoke-before-restart":
 				var calls atomic.Int32
 				allow = func() bool { return calls.Add(1) < 5 }
+				expected = "inspection-required"
+			case "benchmark-before-restart":
+				s.Resources.Conflict = func() (bool, error) {
+					_, err := os.Stat(filepath.Join(s.Editor.PreviousDir, "pending.json"))
+					if errors.Is(err, os.ErrNotExist) {
+						return false, nil
+					}
+					return err == nil, err
+				}
 				expected = "inspection-required"
 			case "inspection-required":
 				reader.failAfterFile = marker
