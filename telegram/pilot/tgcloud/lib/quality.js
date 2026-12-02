@@ -22,9 +22,10 @@ export function validQuality(value, observedAt) {
       !Array.isArray(value.candidates) || value.candidates.length > 6 ||
       (value.state !== "completed" && value.candidates.length > 0)) return false;
   return value.candidates.every(candidate => candidate && typeof candidate === "object" && !Array.isArray(candidate) &&
-    Object.entries(candidate).every(([key, metric]) => Number.isFinite(metric) && metric > 0 &&
+    Object.entries(candidate).every(([key, metric]) => key === "name" || key === "countryCode" ||
+      (Number.isFinite(metric) && metric > 0 &&
       ((key === "rttMs" && Number.isInteger(metric) && metric <= 60_000) ||
-       ((key === "downloadMbps" || key === "uploadMbps") && metric <= 100_000))));
+       ((key === "downloadMbps" || key === "uploadMbps") && metric <= 100_000)))));
 }
 
 export function projectedQuality(snapshot, request, now) {

@@ -37,3 +37,18 @@ export function agentReply(message, operatorBotId, now) {
   const probeId = parseProbe(message.text, "ping");
   return probeId ? probeText("pong", probeId) : null;
 }
+
+const displayName = /^[\p{L}\p{M}\p{N}\p{So} #().\[\]_+·–—-]+$/u;
+const unsafeName = /[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{8,}|[a-z0-9_+=-]{24,}|proxy-node-/i;
+
+export function utf8Length(value) {
+  return encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, "x").length;
+}
+
+export function stripUnsafeNodeIdentity(node) {
+  const { name, countryCode } = node;
+  if (typeof name !== "string" || name.length > 72 || name !== name.trim() ||
+      !displayName.test(name.replaceAll("bit/s", "bits").replaceAll("бит/с", "bits")) ||
+      unsafeName.test(name) || utf8Length(name) > 72) delete node.name;
+  if (typeof countryCode !== "string" || !/^[A-Z]{2}$/.test(countryCode)) delete node.countryCode;
+}

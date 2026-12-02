@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,22 +17,42 @@ import (
 func TestTelegramFleetQualityOnlyUsesItsOwnGenerationAndSafeMetrics(t *testing.T) {
 	status := nativequality.Status{
 		Generation: 43, State: "completed", TotalEligible: 5, RTTProbed: 5, ValidCount: 2,
-		Ranking: []nativequality.RankedNode{{Tag: "local-secret-label", Rank: 1}},
+		Ranking: []nativequality.RankedNode{{Tag: "local-secret-label", Rank: 1}, {Tag: "local-unsafe-label", Rank: 2}},
 		Progress: c1.AdaptivePerformanceStatus{Candidates: []c1.AdaptiveCandidateStatus{
+			{Tag: "local-unsafe-label", Valid: true, RTTMS: 84},
 			{Tag: "local-secret-label", Valid: true, RTTMS: 42, DownloadBPS: 10_000_000, UploadBPS: 2_500_000},
 		}},
 	}
-	got := telegramFleetQuality(status, 43)
-	if got.State != "completed" || got.Measured != 2 || len(got.Candidates) != 1 ||
-		got.Candidates[0].DownloadMbps != 80 || got.Candidates[0].UploadMbps != 20 {
+	read := func(tags []string) (map[string]nodes.ReportIdentity, error) {
+		if !slices.Equal(tags, []string{"local-secret-label", "local-unsafe-label"}) {
+			t.Fatalf("unexpected identity lookup: %v", tags)
+		}
+		return map[string]nodes.ReportIdentity{
+			"local-secret-label": {Name: "Frankfurt #1", CountryCode: "DE"},
+			"local-unsafe-label": {Name: "https://edge.example", CountryCode: "FI"},
+		}, nil
+	}
+	got := telegramFleetQuality(status, 43, read)
+	if got.State != "completed" || got.Measured != 2 || len(got.Candidates) != 2 ||
+		got.Candidates[0].DownloadMbps != 80 || got.Candidates[0].UploadMbps != 20 ||
+		got.Candidates[0].Name != "Frankfurt #1" || got.Candidates[0].CountryCode != "DE" ||
+		got.Candidates[1].Name != "" || got.Candidates[1].CountryCode != "FI" || got.Candidates[1].RTTMS != 84 {
 		t.Fatalf("unexpected projected result: %+v", got)
 	}
 	wire, _ := json.Marshal(got)
-	if strings.Contains(string(wire), "local-secret-label") {
-		t.Fatal("private tag reached the Telegram result")
+	for _, private := range []string{"local-secret-label", "local-unsafe-label", "edge.example"} {
+		if strings.Contains(string(wire), private) {
+			t.Fatal("private identity reached the Telegram result")
+		}
 	}
-	if stale := telegramFleetQuality(status, 42); stale.State != "unknown" || len(stale.Candidates) != 0 {
+	if stale := telegramFleetQuality(status, 42, nil); stale.State != "unknown" || len(stale.Candidates) != 0 {
 		t.Fatal("unrelated generation was exposed")
+	}
+	fallback := telegramFleetQuality(status, 43, func([]string) (map[string]nodes.ReportIdentity, error) {
+		return nil, errors.New("fixture registry unavailable")
+	})
+	if len(fallback.Candidates) != 2 || fallback.Candidates[0].Name != "" || fallback.Candidates[0].DownloadMbps != 80 {
+		t.Fatal("a missing registry discarded the measurement")
 	}
 }
 

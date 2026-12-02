@@ -119,18 +119,43 @@ test("start is single-use per pair and only its matching agent result is shown",
   assert.equal(sent[0].text, 'xkeen-quality-v1:{"routerId":"home-test","issuedAt":1800000000,"epoch":"' + epoch + '"}');
   assert.equal((await fleet.list(now))[0].quality.state, "requested");
 
-  const result = { issuedAt: now - 1, state: "completed", eligible: 4, probed: 4, measured: 2,
-    candidates: [{ rttMs: 42, downloadMbps: 75.5, uploadMbps: 12 }] };
+  const result = { issuedAt: now - 1, state: "completed", eligible: 4, probed: 4, measured: 3,
+    candidates: [
+      { rttMs: 42, downloadMbps: 75.5, uploadMbps: 12, name: "🇩🇪 Frankfurt 10 Gbit/s", countryCode: "DE" },
+      { rttMs: 51, name: "edge.example", countryCode: "Europe" },
+      { rttMs: 57 }
+    ] };
   await fleet.receive(message(home, { qualityEnabled: true, qualityEpoch: epoch, quality: result }, now + 61, 43), now + 61);
   assert.equal((await fleet.list(now + 61))[0].quality.state, "requested");
   await fleet.receive(message(home, { qualityEnabled: true, qualityEpoch: epoch,
     quality: { ...result, issuedAt: now, finishedAt: now + 90 } }, now + 122, 44), now + 122);
   const completed = (await fleet.list(now + 122))[0].quality;
-  assert.equal(completed.candidates[0].downloadMbps, 75.5);
+  assert.deepEqual(completed.candidates, [result.candidates[0], { rttMs: 51 }, { rttMs: 57 }]);
   assert.equal(completed.finishedAt, now + 90);
   assert.equal((await fleet.list(now + 122))[1].quality, undefined);
   await fleet.receive(message(home, { qualityEnabled: true, qualityEpoch: "a".repeat(32) }, now + 183, 45), now + 183);
   assert.equal((await fleet.list(now + 183))[0].quality.state, "unknown");
+});
+
+test("full pool and ranking fit the wire budget and oversized or unexpected text is rejected", async t => {
+  const { db, fleet } = fixture(t);
+  const identity = { name: "Ф".repeat(36), countryCode: "FI" };
+  const pool = Array.from({ length: 6 }, () => ({ state: "up", rttMs: 60_000, ...identity }));
+  const candidates = Array.from({ length: 6 }, () => ({
+    rttMs: 60_000, downloadMbps: 99_999.9, uploadMbps: 99_999.9, ...identity
+  }));
+  const quality = { issuedAt: now - 1, finishedAt: now, state: "completed", eligible: 8192, probed: 8192,
+    measured: 8192, candidates };
+  const snapshot = { pool, selected: 6, qualityEnabled: true, qualityEpoch: epoch, quality };
+  await fleet.receive(message(home, snapshot), now);
+  const [stored] = await db.all("SELECT * FROM fleet_snapshot");
+  assert.deepEqual(JSON.parse(stored.body).quality.candidates, candidates);
+
+  for (const extra of [{ name: "Ф".repeat(900) }, { tag: "local-only" }]) {
+    const invalid = { ...quality, candidates: [{ ...candidates[0], ...extra }, ...candidates.slice(1)] };
+    await fleet.receive(message(home, { ...snapshot, quality: invalid }, now + 61, 43), now + 61);
+    assert.equal((await fleet.list(now + 61))[0].observedAt, now);
+  }
 });
 
 test("an ambiguous delivery is exposed without a second send", async t => {

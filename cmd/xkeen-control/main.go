@@ -421,7 +421,7 @@ func main() {
 		}, notifications.FleetQualityHooks{
 			Start: qualityService.StartTracked,
 			Read: func(generation uint64) notifications.FleetQuality {
-				return telegramFleetQuality(qualityService.ReadTracked(generation), generation)
+				return telegramFleetQuality(qualityService.ReadTracked(generation), generation, nodeManager.ReportIdentities)
 			},
 		})
 		go notificationService.RunControl(runtimeContext, func(ctx context.Context, command notifications.Command) notifications.ControlResult {

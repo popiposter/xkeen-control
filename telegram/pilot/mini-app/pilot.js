@@ -33,6 +33,10 @@ function nodeElement(tag, className, value) {
   return element;
 }
 
+function nodeCountry(code) {
+  return code && (countries?.of(code) ?? code);
+}
+
 function showPool(members, selected) {
   const list = document.getElementById("pool");
   const health = document.getElementById("pool-health");
@@ -50,7 +54,7 @@ function showPool(members, selected) {
     const row = nodeElement("li", "node-row");
     const content = nodeElement("div", "node-description");
     const metadata = nodeElement("div", "node-meta");
-    const country = member.countryCode && (countries?.of(member.countryCode) ?? member.countryCode);
+    const country = nodeCountry(member.countryCode);
     if (country) metadata.append(nodeElement("span", "node-country", country));
     const state = nodeElement("span", "node-state", states[member.state]);
     state.dataset.state = member.state;
@@ -105,10 +109,21 @@ function showQuality(router) {
   if (router.connection !== "online") qualityStatus.textContent += " · данные последнего снимка";
   if (dispatchNotice?.routerId === router.routerId) qualityStatus.textContent = dispatchNotice.message;
   result?.candidates?.forEach((candidate, index) => {
-    const item = document.createElement("li");
+    const item = nodeElement("li", "node-row quality-row");
+    const identity = nodeElement("div", "node-description");
+    const metadata = nodeElement("div", "node-meta");
+    metadata.append(nodeElement("span", "quality-rank", `#${index + 1}`));
+    const country = nodeCountry(candidate.countryCode);
+    if (country) metadata.append(nodeElement("span", "node-country", country));
+    identity.append(nodeElement("span", "node-name", candidate.name || `Узел ${index + 1}`), metadata);
+
+    const metrics = nodeElement("div", "node-meta quality-metrics");
     const rtt = candidate.rttMs ? `${candidate.rttMs} мс` : "задержка недоступна";
     const rate = value => value ? `${value} Мбит/с` : "—";
-    item.textContent = `#${index + 1} · ${rtt} · загрузка ${rate(candidate.downloadMbps)} · отдача ${rate(candidate.uploadMbps)}`;
+    metrics.append(nodeElement("span", "quality-rtt", rtt),
+      nodeElement("span", "quality-download", `загрузка ${rate(candidate.downloadMbps)}`),
+      nodeElement("span", "quality-upload", `отдача ${rate(candidate.uploadMbps)}`));
+    item.append(identity, metrics);
     qualityResults.append(item);
   });
 }

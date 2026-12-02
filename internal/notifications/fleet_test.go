@@ -64,3 +64,25 @@ func TestFleetSendPinsNumericRecipientAndHonorsProviderBackoff(t *testing.T) {
 		t.Fatalf("unexpected Telegram backoff: %v, sends=%d", retry, sends)
 	}
 }
+
+func TestFleetSnapshotFitsWithFullPoolAndQualityIdentities(t *testing.T) {
+	pool := make([]FleetMember, FleetMaxPool)
+	candidates := make([]FleetQualityCandidate, FleetMaxPool)
+	name := strings.Repeat("Ф", 36)
+	for i := range pool {
+		pool[i] = FleetMember{State: "up", RTTMS: 60_000, Name: name, CountryCode: "FI"}
+		candidates[i] = FleetQualityCandidate{RTTMS: 60_000, DownloadMbps: 99_999.9, UploadMbps: 99_999.9, Name: name, CountryCode: "FI"}
+	}
+	const observed = 1<<53 - 2
+	snapshot := fleetSnapshot{
+		RouterID: strings.Repeat("x", 24), ObservedAt: observed,
+		FleetObservation: FleetObservation{XrayRunning: true, Observatory: true, PoolState: "degraded", Pool: pool, Selected: 6},
+		QualityEnabled:   true, QualityEpoch: strings.Repeat("a", 32),
+		Quality: &FleetQuality{IssuedAt: observed, FinishedAt: observed, State: "completed",
+			Eligible: 8192, Probed: 8192, Measured: 8192, Candidates: candidates},
+	}
+	wire, err := json.Marshal(snapshot)
+	if err != nil || len(fleetPrefix)+len(wire) > fleetLimit {
+		t.Fatalf("named snapshot does not fit the wire budget: %d bytes, error %v", len(wire)+len(fleetPrefix), err)
+	}
+}
