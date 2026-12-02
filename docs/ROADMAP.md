@@ -5,11 +5,11 @@ This is the current sequencing/status authority. Issues contain detailed task co
 ## Current state (2026-12-02)
 
 Signed stable [v0.4.33](RELEASES.md) is published from independently reviewed
-source `167d492dc0c1ce9c867def3c145fcdae30367291`. The private Telegram Mini
-App has a shared notification feed. Installation and event delivery acceptance
-remain open. KN1810 and KN1811 are installed-verified on v0.4.32 and send fresh
-read-only snapshots. The Mini App displays names, countries and latency for six
-available nodes on each router.
+source `167d492dc0c1ce9c867def3c145fcdae30367291` and installed-verified on
+KN1810 and KN1811. Both routers have opted in to the shared notification feed
+and send fresh monitoring snapshots to the private Telegram Mini App. The
+Mini App displays pool names, countries and latency. Receipt of a live event
+remains open.
 One bounded Mini App measurement on KN1810 tested 18 speed candidates and
 returned 17 successful results (45 MiB). The v0.4.32 ranking adds names and
 country hints to new results. A live named result remains open in
@@ -233,8 +233,8 @@ No new native admission protocol, panel restart supervisor, component updater or
 has shipped a Serverless operator bot and Mini App in v0.4.29. The private
 bot-to-bot round trip passed on separate test bots. Two-router read-only
 observation and one bounded Mini App measurement passed. The named ranking
-ships in v0.4.32. The v0.4.33 notification feed is live in Telegram, with router
-activation and real event delivery pending. See the
+ships in v0.4.32. The v0.4.33 notification feed is enabled on both routers,
+with real event delivery pending. See the
 [architecture plan](../plan/architecture-telegram-fleet-v1.md).
 
 ## How to use plans
