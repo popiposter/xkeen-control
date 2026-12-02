@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Пилот XKeen</title>
   <link rel="stylesheet" href="pilot.css">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -11,37 +11,49 @@
 <body>
   <main>
     <header class="topbar">
-      <h1>Роутеры</h1>
-      <div class="topbar-actions">
-        <button id="alerts-toggle" class="alerts-toggle" type="button" aria-label="Оповещения" aria-expanded="false" aria-controls="alerts" disabled>
-          <span class="bell-symbol" aria-hidden="true"></span><span id="alerts-unread" class="alerts-unread" aria-hidden="true" hidden></span>
-        </button>
-        <button id="refresh" class="refresh" type="button" disabled><span class="refresh-symbol" aria-hidden="true"></span>Обновить</button>
-      </div>
+      <h1 id="page-title">Роутеры</h1>
+      <button id="refresh" class="refresh" type="button" disabled><span class="refresh-symbol" aria-hidden="true"></span>Обновить</button>
     </header>
-    <section id="alerts" class="alerts" aria-labelledby="alerts-title" hidden>
-      <h2 id="alerts-title">Оповещения</h2>
-      <p id="alerts-empty">Пока нет оповещений.</p>
-      <ul id="alerts-list" class="node-list" role="list"></ul>
-    </section>
     <h2 id="pilot-title">Связь с тестовым агентом</h2>
     <p id="status" role="status">Загружаем результат…</p>
-    <p id="timestamp" class="snapshot-time" hidden></p>
-    <section id="fleet" aria-labelledby="routers-title" hidden>
-      <div class="router-overview">
+    <div id="fleet" hidden>
+      <div id="router-context" class="router-overview">
         <div class="router-header">
           <div class="router-control">
-            <label id="routers-title" for="router">Роутер</label>
+            <label for="router">Роутер</label>
             <select id="router"></select>
           </div>
           <p id="connection" class="connection"></p>
         </div>
         <dl id="router-facts" class="router-facts">
-          <div><dt>Xray</dt><dd id="xray"></dd></div>
-          <div><dt>VPN с устройства</dt><dd>Не проверялся</dd></div>
+          <div><dt>Xray на роутере</dt><dd id="xray"></dd></div>
+          <div><dt>Снимок</dt><dd id="router-timestamp"></dd></div>
         </dl>
       </div>
-      <section class="pool-section" aria-labelledby="pool-title">
+      <div class="bottom-menu">
+        <div id="sections" class="section-tabs" role="tablist" aria-label="Разделы Mini App">
+          <button id="tab-overview" type="button" role="tab" aria-selected="true" aria-controls="section-overview">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="12" width="18" height="7" rx="2"/><path d="M7 16h.01M10 16h.01M16 12V5m-2 2 2-2 2 2"/></svg>
+            <span>Обзор</span>
+          </button>
+          <button id="tab-quality" type="button" role="tab" aria-selected="false" aria-controls="section-quality" tabindex="-1">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 18a8 8 0 1 1 14.8 0H4.6ZM12 15l4-4M7.5 13h.01M12 9h.01"/></svg>
+            <span>Замеры</span>
+          </button>
+          <button id="tab-subscriptions" type="button" role="tab" aria-selected="false" aria-controls="section-subscriptions" tabindex="-1">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 14.5l5-5m-5.8 7.7-1 1a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m3.6-2.4 1-1a3.5 3.5 0 0 1 5 5l-4 4a3.5 3.5 0 0 1-5 0"/></svg>
+            <span>Подписки</span>
+          </button>
+          <button id="tab-alerts" type="button" role="tab" aria-selected="false" aria-controls="section-alerts" tabindex="-1">
+            <span class="bell-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 19a2.5 2.5 0 0 0 5 0M5 16h14l-2-3V9a5 5 0 0 0-10 0v4l-2 3Z"/></svg>
+              <span id="alerts-unread" class="alerts-unread" aria-hidden="true" hidden></span>
+            </span>
+            <span>Оповещения</span>
+          </button>
+        </div>
+      </div>
+      <section id="section-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
         <div class="pool-heading">
           <h2 id="pool-title">Активный пул</h2>
           <span id="pool-metric" class="metric-caption" hidden>Задержка</span>
@@ -50,24 +62,46 @@
         <p id="pool-summary" class="pool-summary"></p>
         <ul id="pool" class="node-list"></ul>
       </section>
-      <section id="quality" aria-labelledby="quality-title" hidden>
-        <h2 id="quality-title">Тест скорости</h2>
-        <p id="quality-status" role="status"></p>
-        <h3 id="quality-recommendation" hidden>Рекомендация по результатам замеров</h3>
-        <ol id="quality-results" class="node-list" role="list"></ol>
-        <div class="quality-actions">
-          <button id="start-quality" type="button" disabled>Запустить тест</button>
-          <button id="preview-apply" type="button" hidden disabled>Предпросмотр пула</button>
+      <section id="section-quality" role="tabpanel" aria-labelledby="tab-quality" tabindex="0" hidden>
+        <div id="quality-empty" class="section-note" hidden>Тест скорости выключен для этого роутера.</div>
+        <div id="quality" hidden>
+          <h2>Тест скорости</h2>
+          <p id="quality-status" role="status"></p>
+          <h3 id="quality-recommendation" hidden>Рекомендация по результатам замеров</h3>
+          <ol id="quality-results" class="node-list" role="list"></ol>
+          <div class="quality-actions">
+            <button id="start-quality" type="button" disabled>Запустить тест</button>
+            <button id="preview-apply" type="button" hidden disabled>Предпросмотр пула</button>
+          </div>
         </div>
+        <p id="apply-status" role="status" aria-label="Применение пула" hidden></p>
       </section>
-      <p id="apply-status" role="status" aria-label="Применение пула" hidden></p>
-      <section id="subscriptions" aria-labelledby="subscriptions-title" hidden>
-        <h2 id="subscriptions-title">Подписки</h2>
-        <p id="subscriptions-status" role="status"></p>
-        <ul id="subscriptions-result" class="subscription-counts" aria-label="Итог обновления"></ul>
-        <button id="start-subscriptions" type="button" disabled>Обновить подписки</button>
+      <section id="section-subscriptions" role="tabpanel" aria-labelledby="tab-subscriptions" tabindex="0" hidden>
+        <section>
+          <h2>Обновление подписок</h2>
+          <p id="subscriptions-empty" class="section-note" hidden>Обновление из Mini App выключено для этого роутера.</p>
+          <div id="subscriptions" hidden>
+            <p id="subscriptions-status" role="status"></p>
+            <ul id="subscriptions-result" class="subscription-counts" aria-label="Итог обновления"></ul>
+            <button id="start-subscriptions" type="button" disabled>Обновить подписки</button>
+          </div>
+        </section>
+        <section class="subscription-editor">
+          <h2>Добавление и редактирование</h2>
+          <p id="panel-route-note" class="section-note"></p>
+          <p class="section-note">В панели выберите Nodes → Add subscription или Nodes → Subscriptions → Edit.</p>
+          <label for="panel-origin">Локальный адрес панели</label>
+          <input id="panel-origin" type="url" autocomplete="off" spellcheck="false" placeholder="http://192.168.0.1:8787" aria-describedby="panel-origin-error">
+          <p id="panel-origin-error" class="section-note" aria-live="polite" hidden>Введите адрес панели с локальным IP, без пути и параметров.</p>
+          <a id="open-subscription-panel" class="panel-link" target="_blank" rel="noopener noreferrer" hidden>Открыть панель роутера</a>
+        </section>
       </section>
-    </section>
+      <section id="section-alerts" class="alerts" role="tabpanel" aria-labelledby="tab-alerts" tabindex="0" hidden>
+        <p id="alerts-empty" class="section-note">Пока нет оповещений.</p>
+        <ul id="alerts-list" class="node-list" role="list"></ul>
+      </section>
+    </div>
+    <p id="timestamp" class="snapshot-time" hidden></p>
   </main>
   <dialog id="quality-confirm" aria-labelledby="confirm-title">
     <h2 id="confirm-title"></h2>

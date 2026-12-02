@@ -13,6 +13,9 @@ function openApp(webApp, localStorage) {
       dataset: {},
       style: { setProperty() {} },
       setAttribute(name, value) { this[name] = value; },
+      removeAttribute(name) { delete this[name]; },
+      addEventListener(event, handler) { this[event] = handler; },
+      focus() { this.focused = true; },
       append(...children) { if (!this.children.length) this.value = children[0].value; this.children.push(...children); },
       replaceChildren() { this.children = []; this.value = ""; }
     };
@@ -20,8 +23,9 @@ function openApp(webApp, localStorage) {
   const elements = {
     status: { textContent: "" },
     timestamp: { hidden: true },
-    "alerts-toggle": { ...container(), addEventListener(event, handler) { this[event] = handler; } },
-    alerts: { hidden: true },
+    "page-title": { textContent: "Роутеры" },
+    "router-context": { hidden: false },
+    "router-timestamp": {},
     "alerts-empty": {},
     "alerts-list": container(),
     "alerts-unread": {},
@@ -35,6 +39,7 @@ function openApp(webApp, localStorage) {
     "pool-metric": {},
     pool: container(),
     quality: { hidden: true },
+    "quality-empty": { hidden: true },
     "quality-status": {},
     "quality-results": container(),
     "quality-recommendation": { hidden: true },
@@ -62,6 +67,7 @@ function openApp(webApp, localStorage) {
     "apply-after": container(),
     "apply-after-title": {},
     subscriptions: { hidden: true },
+    "subscriptions-empty": { hidden: true },
     "subscriptions-status": {},
     "subscriptions-result": container(),
     "start-subscriptions": {
@@ -73,16 +79,25 @@ function openApp(webApp, localStorage) {
       showModal() { this.open = true; }
     },
     "subscriptions-confirm-title": {},
+    "panel-route-note": {},
+    "panel-origin": container(),
+    "panel-origin-error": { hidden: true },
+    "open-subscription-panel": { ...container(), hidden: true },
     refresh: {
       disabled: true,
       addEventListener(event, handler) { this[event] = handler; }
     }
   };
+  for (const id of ["overview", "quality", "subscriptions", "alerts"]) {
+    elements[`tab-${id}`] = container();
+    elements[`section-${id}`] = { hidden: id !== "overview" };
+  }
   const timers = new Map();
   let nextTimer = 1;
   runInNewContext(source, {
-    window: { Telegram: webApp && { WebApp: webApp }, localStorage },
+    window: { Telegram: webApp && { WebApp: webApp }, localStorage, scrollTo() {} },
     document: { documentElement: { dataset: {} }, getElementById: id => elements[id], createElement: container },
+    URL,
     setTimeout(handler) {
       const id = nextTimer++;
       timers.set(id, handler);
@@ -99,7 +114,7 @@ test("standalone page requires an authenticated Telegram launch", () => {
   assert.equal(refresh.disabled, true);
 });
 
-test("notification bell combines both routers and remembers read events", () => {
+test("bottom navigation keeps the selected router while the bell shows and reads fleet-wide alerts", () => {
   const saved = new Map();
   const storage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
   const app = {
@@ -117,17 +132,81 @@ test("notification bell combines both routers and remembers read events", () => 
     }
   };
   const view = openApp(app, storage);
-  assert.equal(view.alerts.hidden, true);
+  assert.equal(view["section-overview"].hidden, false);
+  assert.equal(view["section-alerts"].hidden, true);
   assert.equal(view["alerts-unread"].textContent, "2");
-  view["alerts-toggle"].click();
-  assert.equal(view.alerts.hidden, false);
+  view.router.value = "remote-fixture";
+  view.router.onchange();
+  view["tab-alerts"].click();
+  assert.equal(view["section-alerts"].hidden, false);
+  assert.equal(view["section-overview"].hidden, true);
+  assert.equal(view["router-context"].hidden, true);
+  assert.equal(view["tab-alerts"]["aria-selected"], "true");
   assert.equal(view["alerts-unread"].hidden, true);
   const [first, second] = view["alerts-list"].children;
   assert.match(first.children[0].textContent, /с замечаниями/);
   assert.match(first.children[1].textContent, /^Дача/);
   assert.match(first.children[2].textContent, /Ошибки подписок · 2/);
   assert.match(second.children[0].textContent, /0\.4\.32/);
+  let handled = false;
+  view["tab-alerts"].keydown({ key: "ArrowRight", preventDefault() { handled = true; } });
+  assert.equal(handled, true);
+  assert.equal(view["tab-overview"].focused, true);
+  assert.equal(view["tab-overview"].tabIndex, 0);
+  assert.equal(view["router-context"].hidden, false);
+  view.refresh.click();
+  assert.equal(view.router.value, "remote-fixture");
   assert.equal(openApp(app, storage)["alerts-unread"].hidden, true);
+});
+
+test("the subscription editor handoff accepts only a private browser destination", () => {
+  const methods = [];
+  const view = openApp({
+    initData: "synthetic", ready() {},
+    Serverless: {
+      call(method, _input, reply) {
+        methods.push(method);
+        reply(null, { routers: [
+          { routerId: "home-fixture", alias: "Дом" },
+          { routerId: "remote-fixture", alias: "Дача" }
+        ] });
+      }
+    }
+  });
+  view["tab-subscriptions"].click();
+  assert.equal(view["section-subscriptions"].hidden, false);
+  assert.equal(view["subscriptions-empty"].hidden, false);
+  assert.match(view["panel-route-note"].textContent, /«Дом»/);
+  const input = view["panel-origin"];
+  const link = view["open-subscription-panel"];
+  for (const hostile of [
+    "https://provider.test/subscription?token=fixture",
+    "http://192.168.10.1:8787/path",
+    "http://192.168.10.1:8787/?token=fixture",
+    "http://192.168.10.1.evil.test",
+    "http://user:pass@192.168.10.1",
+    "http://172.32.0.1",
+    "http://[fe80::1]",
+    "http://10.1"
+  ]) {
+    input.value = hostile;
+    input.input();
+    assert.equal(link.hidden, true);
+    assert.equal(view["panel-origin-error"].hidden, false);
+  }
+  for (const origin of ["http://192.168.10.1:8787", "https://172.16.0.1", "https://[fd00::1]:8787"]) {
+    input.value = origin;
+    input.input();
+    assert.equal(link.href, origin);
+    assert.equal(link.hidden, false);
+  }
+  view.router.value = "remote-fixture";
+  view.router.onchange();
+  assert.match(view["panel-route-note"].textContent, /«Дача»/);
+  assert.equal(input.value, "");
+  assert.equal(link.hidden, true);
+  assert.equal(link.href, undefined);
+  assert.deepEqual(methods, ["getRouter"]);
 });
 
 test("subscription refresh confirms the chosen router and renders its distinct outcome", () => {
@@ -152,6 +231,7 @@ test("subscription refresh confirms the chosen router and renders its distinct o
     }
   });
   assert.equal(view.subscriptions.hidden, true);
+  view["tab-subscriptions"].click();
   view.router.value = "remote-fixture";
   view.router.onchange();
   const action = view["start-subscriptions"];
@@ -205,6 +285,7 @@ test("pool apply previews the named router and dispatches only after matching co
   const button = view["preview-apply"];
   const dialog = view["apply-confirm"];
   assert.equal(button.hidden, true);
+  view["tab-quality"].click();
   view.router.value = "remote-fixture";
   view.router.onchange();
   button.click();
@@ -261,7 +342,7 @@ test("a router's apply outcome stays visible after measurement is disabled", () 
 });
 
 test("Mini App switches between distinct router snapshots", () => {
-  const { fleet, router, connection, xray, pool, timestamp } = openApp({
+  const { fleet, router, connection, xray, pool, "router-timestamp": timestamp } = openApp({
     initData: "synthetic",
     ready() {},
     Serverless: {
@@ -288,7 +369,7 @@ test("Mini App switches between distinct router snapshots", () => {
   assert.match(xray.textContent, /на момент снимка/);
   assert.equal(pool.children[0].children[0].children[0].textContent, "Узел 1");
   assert.match(pool.children[0].children[0].children[1].children[0].textContent, /недоступен/);
-  assert.equal(timestamp.hidden, false);
+  assert.equal(timestamp.textContent, new Date(1_799_999_600 * 1000).toLocaleString("ru-RU"));
 });
 
 test("speed test sends only after naming and confirming the selected router", () => {
