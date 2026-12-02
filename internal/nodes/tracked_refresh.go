@@ -3,15 +3,13 @@ package nodes
 import (
 	"context"
 	"errors"
-	"reflect"
 	"sort"
-	"strings"
 	"time"
 )
 
 const trackedRefreshWindow = 10 * time.Minute
 
-var errRefreshPoolReview = errors.New("subscription requires pool review")
+var errRefreshPanelReview = errors.New("subscription changes require panel review")
 
 // TrackedRefreshStatus is the bounded aggregate of one scheduler batch.
 type TrackedRefreshStatus struct {
@@ -23,12 +21,11 @@ type trackedRefreshRequest struct {
 	generation uint64
 	startBy    time.Time
 	authorize  func() bool
-	pool       func(context.Context) ([]string, []string, string)
 }
 
-func (r *SubscriptionRefresher) StartTrackedRefresh(ctx context.Context, authorize func() bool, pool func(context.Context) ([]string, []string, string)) (uint64, error) {
+func (r *SubscriptionRefresher) StartTrackedRefresh(ctx context.Context, authorize func() bool) (uint64, error) {
 	startBy, bounded := ctx.Deadline()
-	if !bounded || ctx.Err() != nil || authorize == nil || pool == nil || !authorize() {
+	if !bounded || ctx.Err() != nil || authorize == nil || !authorize() {
 		return 0, errors.New("subscription refresh unavailable")
 	}
 	r.mu.Lock()
@@ -38,7 +35,7 @@ func (r *SubscriptionRefresher) StartTrackedRefresh(ctx context.Context, authori
 	}
 	r.trackedGeneration++
 	r.trackedStatus = TrackedRefreshStatus{State: "queued"}
-	request := trackedRefreshRequest{r.trackedGeneration, startBy, authorize, pool}
+	request := trackedRefreshRequest{r.trackedGeneration, startBy, authorize}
 	select {
 	case r.tracked <- request:
 		return request.generation, nil
@@ -80,18 +77,6 @@ func (r *SubscriptionRefresher) runTrackedRefresh(ctx context.Context, request t
 	progress := TrackedRefreshStatus{State: "running", Total: len(ids)}
 	update(progress)
 	stopStarting := time.Now().Add(trackedRefreshWindow)
-	guard := func(ctx context.Context, before, candidate Registry) error {
-		if !request.authorize() {
-			return automaticError(autoRefreshAuthority, true, false)
-		}
-		if err := checkRefreshPool(ctx, before, candidate, request.pool); err != nil {
-			return err
-		}
-		if !request.authorize() {
-			return automaticError(autoRefreshAuthority, true, false)
-		}
-		return nil
-	}
 	for i, id := range ids {
 		if ctx.Err() != nil {
 			progress.State = "unknown"
@@ -102,14 +87,16 @@ func (r *SubscriptionRefresher) runTrackedRefresh(ctx context.Context, request t
 			progress.Deferred += len(ids) - i
 			break
 		}
-		result, err := r.runGuardedAttempt(ctx, id, guard)
+		// Share the scheduler and transaction without rescheduling an
+		// unrestricted background retry in response to a remote request.
+		result, err := r.manager.refreshSavedSubscriptionGuarded(ctx, id, request.authorize)
 		var classified *automaticRefreshError
 		switch {
 		case ctx.Err() != nil:
 			progress.State = "unknown"
 			update(progress)
 			return
-		case errors.Is(err, errRefreshPoolReview):
+		case errors.Is(err, errRefreshPanelReview):
 			progress.Review++
 		case errors.As(err, &classified) && (classified.retryable || classified.disabled):
 			progress.Deferred++
@@ -124,41 +111,4 @@ func (r *SubscriptionRefresher) runTrackedRefresh(ctx context.Context, request t
 	}
 	progress.State = "completed"
 	update(progress)
-}
-
-func checkRefreshPool(ctx context.Context, before, candidate Registry, pool func(context.Context) ([]string, []string, string)) error {
-	read, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	tags, selectors, state := pool(read)
-	if read.Err() != nil || state != "resolved" || len(tags) == 0 || len(selectors) == 0 {
-		return errRefreshPoolReview
-	}
-	existing := make(map[string]Node, len(before.Nodes))
-	incoming := make(map[string]Node, len(candidate.Nodes))
-	for _, node := range before.Nodes {
-		existing[node.OutboundTag] = node
-	}
-	for _, node := range candidate.Nodes {
-		incoming[node.OutboundTag] = node
-	}
-	active := make(map[string]bool, len(tags))
-	for _, tag := range tags {
-		active[tag] = true
-		old, oldOK := existing[tag]
-		next, nextOK := incoming[tag]
-		if !oldOK || !nextOK || !old.Enabled || !next.Enabled || !reflect.DeepEqual(old.VLESS, next.VLESS) {
-			return errRefreshPoolReview
-		}
-	}
-	for _, node := range candidate.Nodes {
-		if !node.Enabled || active[node.OutboundTag] {
-			continue
-		}
-		for _, prefix := range selectors {
-			if strings.HasPrefix(node.OutboundTag, prefix) {
-				return errRefreshPoolReview
-			}
-		}
-	}
-	return nil
 }

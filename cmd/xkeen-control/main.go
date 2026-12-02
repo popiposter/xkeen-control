@@ -424,15 +424,7 @@ func main() {
 				return telegramFleetQuality(qualityService.ReadTracked(generation), generation, nodeManager.ReportIdentities)
 			},
 		}, notifications.FleetRefreshHooks{
-			Start: func(ctx context.Context, authorize func() bool) (uint64, error) {
-				return subscriptionRefresher.StartTrackedRefresh(ctx, authorize, func(ctx context.Context) ([]string, []string, string) {
-					native := xrayReader.Snapshot(ctx)
-					if !native.RoutingReachable || native.Balancer.Override != "" {
-						return nil, nil, "unavailable"
-					}
-					return qualityService.ObservePoolWithSelectors(ctx)
-				})
-			},
+			Start: subscriptionRefresher.StartTrackedRefresh,
 			Read: func(generation uint64) notifications.FleetRefresh {
 				status := subscriptionRefresher.ReadTrackedRefresh(generation)
 				return notifications.FleetRefresh{

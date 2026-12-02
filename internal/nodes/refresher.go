@@ -45,7 +45,6 @@ const (
 	autoRefreshCandidate  = "candidate-invalid"
 	autoRefreshActivation = "activation-failed"
 	autoRefreshRegistry   = "registry-unavailable"
-	autoRefreshPoolReview = "active-pool-review"
 )
 
 // AutoRefreshStatus is the bounded, RAM-only subscription status exposed by
@@ -563,12 +562,8 @@ func (r *SubscriptionRefresher) nextWakeLocked(now time.Time) time.Time {
 }
 
 func (r *SubscriptionRefresher) runAttempt(ctx context.Context, id string) {
-	_, _ = r.runGuardedAttempt(ctx, id, nil)
-}
-
-func (r *SubscriptionRefresher) runGuardedAttempt(ctx context.Context, id string, guard func(context.Context, Registry, Registry) error) (automaticRefreshResult, error) {
 	if r == nil {
-		return automaticRefreshResult{}, automaticError(autoRefreshRegistry, false, false)
+		return
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -578,7 +573,7 @@ func (r *SubscriptionRefresher) runGuardedAttempt(ctx context.Context, id string
 	entry, exists := r.entries[id]
 	if !exists || entry.status.state == autoRefreshDisabled {
 		r.mu.Unlock()
-		return automaticRefreshResult{}, automaticError(autoRefreshDisabled, false, true)
+		return
 	}
 	entry.status.state = autoRefreshRunning
 	entry.status.lastAttemptAt = started
@@ -586,13 +581,12 @@ func (r *SubscriptionRefresher) runGuardedAttempt(ctx context.Context, id string
 	entry.nextRunAt = time.Time{}
 	r.mu.Unlock()
 
-	result, err := r.manager.refreshSavedSubscriptionGuarded(ctx, id, guard)
+	result, err := r.manager.refreshSavedSubscription(ctx, id)
 	if ctx.Err() != nil {
 		r.finishCanceled(id, r.clock())
-		return result, ctx.Err()
+		return
 	}
 	r.finish(id, r.clock(), result, err)
-	return result, err
 }
 
 func (r *SubscriptionRefresher) finishCanceled(id string, now time.Time) {
@@ -626,11 +620,7 @@ func (r *SubscriptionRefresher) finish(id string, now time.Time, result automati
 	}
 	var automaticErr *automaticRefreshError
 	if !errors.As(err, &automaticErr) {
-		code := autoRefreshRegistry
-		if errors.Is(err, errRefreshPoolReview) {
-			code = autoRefreshPoolReview
-		}
-		automaticErr = &automaticRefreshError{code: code}
+		automaticErr = &automaticRefreshError{code: autoRefreshRegistry}
 	}
 	if automaticErr.disabled {
 		entry.retry = 0
@@ -669,7 +659,7 @@ func (m *Manager) refreshSavedSubscription(ctx context.Context, subscriptionID s
 	return m.refreshSavedSubscriptionGuarded(ctx, subscriptionID, nil)
 }
 
-func (m *Manager) refreshSavedSubscriptionGuarded(ctx context.Context, subscriptionID string, guard func(context.Context, Registry, Registry) error) (result automaticRefreshResult, resultErr error) {
+func (m *Manager) refreshSavedSubscriptionGuarded(ctx context.Context, subscriptionID string, authorize func() bool) (result automaticRefreshResult, resultErr error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -748,12 +738,28 @@ func (m *Manager) refreshSavedSubscriptionGuarded(ctx context.Context, subscript
 	if m.beforeCommit != nil && m.beforeCommit(applyContext) != nil {
 		return automaticRefreshResult{}, automaticError(autoRefreshRuntime, true, false)
 	}
-	if guard != nil {
-		if err := guard(applyContext, current, candidate); err != nil {
-			return automaticRefreshResult{}, err
+	var checkCandidate func(Registry, bool) error
+	if authorize != nil {
+		checkCandidate = func(previous Registry, runtimeChanged bool) error {
+			if !authorize() {
+				return automaticError(autoRefreshAuthority, true, false)
+			}
+			if registryDigest(previous) != baseDigest {
+				return automaticError(autoRefreshStale, true, false)
+			}
+			// Xray exposes a selection, but no proof that it loaded the native
+			// files on disk. A remote refresh must not rewrite or reload them.
+			if runtimeChanged {
+				return errRefreshPanelReview
+			}
+			return nil
 		}
 	}
-	if err := m.tx.Apply(applyContext, candidate); err != nil {
+	if err := m.tx.apply(applyContext, candidate, checkCandidate); err != nil {
+		var classified *automaticRefreshError
+		if errors.As(err, &classified) || errors.Is(err, errRefreshPanelReview) {
+			return automaticRefreshResult{}, err
+		}
 		if errors.Is(err, ErrNodeRecoveryRequired) || errors.Is(err, ErrRollbackFailed) {
 			m.authority.Block()
 		}

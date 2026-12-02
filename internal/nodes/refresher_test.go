@@ -1,9 +1,11 @@
 package nodes
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -208,46 +210,97 @@ func TestAutomaticRefreshNoopDoesNotAdmitOrWrite(t *testing.T) {
 	}
 }
 
-func TestTrackedRefreshReportsOnlyItsOwnBatchAndProtectsActivePool(t *testing.T) {
+func TestTrackedRefreshReportsOnlyItsOwnBatchAndPreservesRuntime(t *testing.T) {
+	renamed := strings.Replace(syntheticProfile, "#Primary", "#PRIMARY", 1)
 	for _, spec := range []struct {
-		name, body        string
-		review, unchanged int
+		name, body                           string
+		stagedRouting, nativeDrift, revoked  bool
+		changed, review, deferred, unchanged int
 	}{
-		{"working member replaced", syntheticProfileTwo, 1, 0},
-		{"broad pool would gain a member", syntheticProfile + "\n" + syntheticProfileTwo, 1, 0},
-		{"unchanged", syntheticProfile, 0, 1},
+		{name: "working member replaced", body: syntheticProfileTwo, review: 1},
+		{name: "different routing saved on disk but not loaded", body: syntheticProfileTwo, stagedRouting: true, review: 1},
+		{name: "new enabled member", body: syntheticProfile + "\n" + syntheticProfileTwo, review: 1},
+		{name: "metadata only", body: renamed, changed: 1},
+		{name: "metadata update would overwrite native drift", body: renamed, nativeDrift: true, review: 1},
+		{name: "permission revoked before commit", body: renamed, revoked: true, deferred: 1},
+		{name: "unchanged", body: syntheticProfile, unchanged: 1},
 	} {
 		t.Run(spec.name, func(t *testing.T) {
 			registry := refresherRegistry(t, true)
 			fetcher := &countingSubscriptionFetcher{body: []byte(spec.body)}
 			manager, store, active := testManager(t, &registry, fetcher)
 			manager.managedCoordinator = &managedRefreshCoordinator{}
+			authorized := true
+			if spec.revoked {
+				manager.beforeCommit = func(context.Context) error {
+					authorized = false
+					return nil
+				}
+			}
+			activator := &fakeActivator{}
+			manager.tx.Activator = activator
+			outbounds, err := Render(registry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if spec.nativeDrift {
+				outbounds = bytes.Replace(outbounds, []byte("front.example.com"), []byte("drift.example.com"), 1)
+			}
+			if err := atomicWrite(active, outbounds, 0600); err != nil {
+				t.Fatal(err)
+			}
+			routingPath := filepath.Join(filepath.Dir(active), "05_routing.json")
+			if spec.stagedRouting {
+				staged := []byte(`{"routing":{"rules":[],"balancers":[{"tag":"pool","selector":["some-other-node"]}]}}`)
+				if err := atomicWrite(routingPath, staged, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			routing, err := os.ReadFile(routingPath)
+			if err != nil {
+				t.Fatal(err)
+			}
 			r := NewSubscriptionRefresher(manager)
 			r.started = true
+			if err := r.reconcile(r.clock()); err != nil {
+				t.Fatal(err)
+			}
+			nextRun := r.entries[registry.Subscriptions[0].ID].nextRunAt
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			pool := func(context.Context) ([]string, []string, string) {
-				return []string{registry.Nodes[0].OutboundTag}, []string{"proxy-node-"}, "resolved"
-			}
-			generation, err := r.StartTrackedRefresh(ctx, func() bool { return true }, pool)
+			generation, err := r.StartTrackedRefresh(ctx, func() bool { return authorized })
 			if err != nil || r.ReadTrackedRefresh(generation).State != "queued" {
 				t.Fatal("refresh did not enter the existing scheduler")
 			}
-			if _, err := r.StartTrackedRefresh(ctx, func() bool { return true }, pool); err == nil {
+			if _, err := r.StartTrackedRefresh(ctx, func() bool { return true }); err == nil {
 				t.Fatal("a second tracked refresh was admitted while queued")
 			}
 			r.runTrackedRefresh(t.Context(), <-r.tracked)
 			status := r.ReadTrackedRefresh(generation)
-			want := TrackedRefreshStatus{State: "completed", Total: 1, Review: spec.review, Unchanged: spec.unchanged}
+			want := TrackedRefreshStatus{
+				State: "completed", Total: 1, Changed: spec.changed, Review: spec.review,
+				Deferred: spec.deferred, Unchanged: spec.unchanged,
+			}
 			if status != want || fetcher.calls != 1 || r.ReadTrackedRefresh(generation+1).State != "unknown" {
 				t.Fatalf("unexpected result %+v", status)
 			}
 			current, err := store.Load()
-			if err != nil || !sameRegistry(current, registry) {
-				t.Fatal("tracked refresh modified a protected registry")
+			if spec.changed > 0 {
+				registry.Nodes[0].Name = "PRIMARY"
 			}
-			if _, err := os.Stat(active); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("tracked refresh wrote active outbounds")
+			if err != nil || !sameRegistry(current, registry) {
+				t.Fatal("tracked refresh did not preserve the expected registry")
+			}
+			for path, want := range map[string][]byte{active: outbounds, routingPath: routing} {
+				if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+					t.Fatalf("tracked refresh changed %s", filepath.Base(path))
+				}
+			}
+			if activator.validatedPath != "" || activator.restarts != 0 {
+				t.Fatal("tracked refresh attempted a runtime activation")
+			}
+			if r.entries[registry.Subscriptions[0].ID].nextRunAt != nextRun {
+				t.Fatal("tracked refresh rescheduled a background attempt")
 			}
 		})
 	}
