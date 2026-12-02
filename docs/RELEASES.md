@@ -22,13 +22,13 @@ binary reported the exact stable version and source under emulation.
 | linux/mipsle soft-float | 19,267,775 | `c6c5c39e2bcdb92a591b92b6b7e5af9f811eef359def53a3fdaf59d4faade048` |
 
 The compatible Telegram receiver and Mini App were deployed first. Served
-assets matched the reviewed files, and both routers delivered fresh read-only
-snapshots. KN1810 reached `installed-verified` with the signed MIPS binary and
-the previous release retained. Its Xray process, native configuration, node
-registry and fleet authority matched the pre-update snapshot. After installation
-the authenticated Mini App showed both routers online with six available pool
-nodes each. The named ranking is covered with synthetic results. Live named
-ranking and the KN1811 v0.4.32 installation remain open in
+assets matched the reviewed files. KN1810 and KN1811 reached
+`installed-verified` with the signed MIPS and ARM64 binaries, respectively.
+Both retained their previous release. Their Xray processes, native configuration,
+node registries and fleet authority matched their pre-update snapshots. After
+installation the authenticated Mini App showed fresh read-only snapshots and
+six available pool nodes on each router. The named ranking is covered with
+synthetic results. A live named result remains open in
 [#255](https://github.com/popiposter/xkeen-control/issues/255).
 
 ## Historical stable 0.4.31
