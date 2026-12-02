@@ -10,6 +10,12 @@ const qualityResults = document.getElementById("quality-results");
 const recommendation = document.getElementById("quality-recommendation");
 const startQuality = document.getElementById("start-quality");
 const confirmation = document.getElementById("quality-confirm");
+const previewApplyButton = document.getElementById("preview-apply");
+const applyStatus = document.getElementById("apply-status");
+const applyDialog = document.getElementById("apply-confirm");
+const applyConfirmButton = document.getElementById("confirm-apply");
+const applyPreviewStatus = document.getElementById("apply-preview-status");
+const applyPools = document.getElementById("apply-preview-pools");
 const subscriptionsPanel = document.getElementById("subscriptions");
 const subscriptionsStatus = document.getElementById("subscriptions-status");
 const subscriptionsResult = document.getElementById("subscriptions-result");
@@ -30,6 +36,9 @@ let sending = false;
 let dispatchNotice;
 let subscriptionNotice;
 let dispatchRequest;
+let applyPreview;
+let applyExpiry;
+let applyNotice;
 let seenAlerts = loadSeenAlerts();
 
 const labels = {
@@ -158,7 +167,7 @@ function showQuality(router) {
   const result = router.quality;
   const active = ["requested", "rtt", "speed"].includes(result?.state);
   startQuality.disabled = sending || refresh.disabled || router.connection !== "online" || !router.xrayRunning ||
-    active || refreshInProgress(router.refresh);
+    active || refreshInProgress(router.refresh) || poolApplyInProgress(router.apply);
   const labels = {
     requested: "Запрос отправлен. Ожидаем ответ роутера.",
     rtt: `Проверка задержки · ${result?.probed} из ${result?.eligible}`,
@@ -196,6 +205,125 @@ function showQuality(router) {
   });
 }
 
+function poolApplyInProgress(result) {
+  return ["requested", "accepted"].includes(result?.state);
+}
+
+function showApply(router) {
+  const ref = router?.applyOffer?.ref;
+  const notice = applyNotice?.routerId === router?.routerId ? applyNotice : undefined;
+  const result = router?.apply;
+  const activeNotice = notice && (!result || result.issuedAt === notice.previousIssuedAt);
+  previewApplyButton.hidden = !ref;
+  previewApplyButton.disabled = !ref || sending || refresh.disabled || router.connection !== "online" ||
+    !router.xrayRunning || refreshInProgress(router.refresh) || poolApplyInProgress(result) ||
+    (notice?.block && ref === notice.ref);
+  const labels = {
+    requested: "Запрос отправлен. Ожидаем ответ роутера.",
+    accepted: "Роутер меняет пул. Обновите статус после перезапуска Xray.",
+    applied: "Новый пул применён и проверен.",
+    refused: "Роутер отклонил применение. Обновите рейтинг и статус.",
+    failed: "Применить пул не удалось. Проверьте состояние в панели.",
+    "inspection-required": "Роутер не подтвердил новый пул. Проверьте конфигурацию и журнал в панели.",
+    unknown: "Результат применения неизвестен. Проверьте роутер в панели перед новой попыткой."
+  };
+  applyStatus.textContent = activeNotice ? notice.message : (labels[result?.state] ?? "");
+  applyStatus.dataset.state = activeNotice ? notice.state : (result?.state ?? "");
+  applyStatus.hidden = !applyStatus.textContent;
+}
+
+function renderApplyMembers(id, heading, nodes, after) {
+  const list = document.getElementById(id);
+  list.replaceChildren();
+  document.getElementById(id + "-title").textContent = heading + " · " + nodes.length;
+  for (const [index, node] of nodes.entries()) {
+    const row = nodeElement("li", "apply-member");
+    const detail = nodeElement("div", "apply-member-detail");
+    const country = nodeCountry(node.countryCode);
+    if (country) detail.append(nodeElement("span", "", country));
+    const change = nodeElement("span", "apply-member-change", node.kept ? "Останется" : after ? "Добавится" : "Уйдёт");
+    change.dataset.change = node.kept ? "retained" : after ? "added" : "removed";
+    detail.append(change);
+    row.append(nodeElement("span", "apply-member-name", node.name || `Узел ${index + 1}`), detail);
+    list.append(row);
+  }
+}
+
+function callPoolApply(input, reply) {
+  let settled = false;
+  const finish = (error, result) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeout);
+    reply(error, result);
+  };
+  const timeout = setTimeout(() => finish(true), 8_000);
+  try {
+    webApp.Serverless.call("poolApply", input, finish);
+  } catch {
+    finish(true);
+  }
+}
+
+function openApplyPreview(router) {
+  const preview = { routerId: router.routerId, ref: router.applyOffer.ref };
+  applyPreview = preview;
+  document.getElementById("apply-title").textContent = `Применить пул на «${router.alias}»?`;
+  applyConfirmButton.disabled = true;
+  applyPools.hidden = true;
+  applyPreviewStatus.textContent = "Получаем изменения пула…";
+  applyDialog.returnValue = "";
+  applyDialog.showModal();
+  callPoolApply(preview, (error, result) => {
+    if (applyPreview !== preview || !applyDialog.open) return;
+    if (error || result?.state !== "preview" || result.routerId !== preview.routerId ||
+        typeof result.token !== "string" || !Number.isSafeInteger(result.expiresAt) ||
+        !Array.isArray(result.before) || !Array.isArray(result.after)) {
+      applyPreviewStatus.textContent = "Рекомендация недоступна. Закройте окно и обновите статус.";
+      return;
+    }
+    renderApplyMembers("apply-before", "Текущий пул", result.before, false);
+    renderApplyMembers("apply-after", "После применения", result.after, true);
+    applyPools.hidden = false;
+    applyPreviewStatus.textContent = "";
+    const expire = () => {
+      preview.token = undefined;
+      applyConfirmButton.disabled = true;
+      applyPreviewStatus.textContent = "Время подтверждения истекло. Откройте предпросмотр заново.";
+    };
+    const remaining = Math.min(120_000, result.expiresAt * 1000 - Date.now());
+    if (remaining <= 0) {
+      expire();
+      return;
+    }
+    preview.token = result.token;
+    applyConfirmButton.disabled = false;
+    applyExpiry = setTimeout(expire, remaining);
+  });
+}
+
+function requestPoolApply(router, preview) {
+  const { routerId, ref, token } = preview;
+  const previousIssuedAt = router.apply?.issuedAt;
+  sending = true;
+  const notice = (message, state, block = true) => {
+    applyNotice = { routerId, ref, message, state, block, previousIssuedAt };
+    showRouter();
+  };
+  notice("Передаём подтверждение роутеру…", "requested");
+  callPoolApply({ routerId, token }, (error, result) => {
+    sending = false;
+    if (error || result?.state === "unknown") {
+      notice("Telegram не подтвердил отправку. Обновите статус и проверьте роутер в панели.", "unknown");
+    } else if (result?.state === "requested") {
+      notice("Запрос передан. Ожидаем ответ роутера.", "requested");
+      load();
+    } else {
+      notice("Подтверждение устарело. Обновите статус и откройте предпросмотр заново.", "refused", false);
+    }
+  });
+}
+
 function refreshInProgress(status) {
   return ["requested", "queued", "running"].includes(status?.state);
 }
@@ -207,7 +335,7 @@ function showSubscriptions(router) {
   if (subscriptionsPanel.hidden) return;
   const result = router.refresh;
   startSubscriptions.disabled = sending || refresh.disabled || router.connection !== "online" || !router.xrayRunning ||
-    refreshInProgress(result) || ["requested", "rtt", "speed"].includes(router.quality?.state);
+    refreshInProgress(result) || poolApplyInProgress(router.apply) || ["requested", "rtt", "speed"].includes(router.quality?.state);
   const totals = [
     ["changed", "Обновлены"], ["unchanged", "Без изменений"], ["deferred", "Отложены"],
     ["review", "Требуют проверки в панели"], ["failed", "Ошибки"]
@@ -322,6 +450,7 @@ function showRouter() {
   if (observed && router.connection !== "online") summary.textContent += " · последние известные данные";
   showPool(members, router?.selected);
   showQuality(router);
+  showApply(router);
   showSubscriptions(router);
 }
 
@@ -360,6 +489,7 @@ function load() {
   refresh.disabled = true;
   startQuality.disabled = true;
   startSubscriptions.disabled = true;
+  previewApplyButton.disabled = true;
   time.hidden = true;
   status.textContent = "Загружаем результат…";
   if (!sending) {
@@ -421,6 +551,20 @@ if (!webApp?.initData || typeof webApp.Serverless?.call !== "function") {
   confirmation.addEventListener("close", () => {
     if (confirmation.returnValue === "start" && targetRouter && !sending) requestSpeedTest(targetRouter);
     targetRouter = undefined;
+  });
+  previewApplyButton.addEventListener("click", () => {
+    const router = routers.find(router => router.routerId === document.getElementById("router").value);
+    if (router?.applyOffer && !previewApplyButton.disabled) openApplyPreview(router);
+  });
+  applyDialog.addEventListener("close", () => {
+    const preview = applyPreview;
+    applyPreview = undefined;
+    clearTimeout(applyExpiry);
+    if (applyDialog.returnValue !== "start" || !preview?.token || sending) return;
+    const router = routers.find(router => router.routerId === document.getElementById("router").value);
+    if (router?.routerId === preview.routerId && router.applyOffer?.ref === preview.ref && router.connection === "online") {
+      requestPoolApply(router, preview);
+    }
   });
   startSubscriptions.addEventListener("click", () => {
     const router = routers.find(router => router.routerId === document.getElementById("router").value);

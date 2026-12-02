@@ -15,7 +15,7 @@ export default async function getRouter(input, ctx) {
     }
     return { bound: true };
   }
-  const fleet = fleetStore(db, config.routers);
+  const fleet = fleetStore(db, config.routers, config.operatorUserId);
   if (config.routers?.length) return { routers: await fleet.list(now) };
   await fleet.pruneAlerts(now);
   return pilotStore(db).latest(config.agentBotId, now);

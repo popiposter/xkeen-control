@@ -17,6 +17,65 @@ import (
 
 const fixtureQualityEpoch = "0123456789abcdef0123456789abcdef"
 
+func TestFleetApplyPinsRequestAndPersistsBeforeDispatch(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	authorityPath, receiptPath := filepath.Join(dir, "fleet.json"), filepath.Join(dir, "apply.json")
+	pair := fleetAuthority{SchemaVersion: 1, Enabled: true, BotToken: "103:abcdefghijklmnopqrstuvwxyz", OperatorBotID: 102,
+		RouterID: strings.Repeat("x", 24), AllowQuality: true, AllowApply: true}
+	data, _ := json.Marshal(pair)
+	if err := os.WriteFile(authorityPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pair, _ = readFleetAuthority(authorityPath)
+	now := time.Now().Unix()
+	ref := strings.Repeat("b", 32)
+	body, _ := json.Marshal(fleetQualityRequest{RouterID: pair.RouterID, IssuedAt: now, Epoch: fixtureQualityEpoch, Ref: ref})
+	wire, _ := json.Marshal(map[string]any{"update_id": 10, "message": map[string]any{
+		"date": now, "text": fleetApplyPrefix + string(body), "from": map[string]any{"id": 102, "is_bot": true},
+		"chat": map[string]any{"id": 102, "type": "private"},
+	}})
+	var update botUpdate
+	if err := json.Unmarshal(wire, &update); err != nil {
+		t.Fatal(err)
+	}
+	request, ok := parseFleetRequest(update, pair, now, fleetApplyPrefix)
+	if !ok || request.Ref != ref {
+		t.Fatal("paired apply request rejected")
+	}
+	if _, ok := parseFleetRequest(update, pair, now+121, fleetApplyPrefix); ok {
+		t.Fatal("stale apply accepted")
+	}
+	other := pair
+	other.RouterID = "another-router"
+	if _, ok := parseFleetRequest(update, other, now, fleetApplyPrefix); ok {
+		t.Fatal("cross-router apply accepted")
+	}
+	calls := 0
+	hooks := FleetQualityHooks{
+		Read: func(uint64) FleetQuality { return FleetQuality{State: "completed"} },
+		StartApply: func(_ context.Context, generation uint64, got string, authorize func() bool) error {
+			receipt, ok := readFleetQualityReceipt(receiptPath)
+			if !ok || receipt.IssuedAt != now || receipt.OperatorBotID != pair.OperatorBotID ||
+				generation != 9 || got != ref || !authorize() {
+				t.Fatal("apply dispatched before verifying the durable receipt and pinned generation")
+			}
+			calls++
+			return nil
+		},
+		ReadApply: func(uint64) string { return "applied" },
+	}
+	first := fleetReviewer{epoch: fixtureQualityEpoch, generation: 9, applyReady: true}
+	first.admitApply(t.Context(), authorityPath, receiptPath, pair, request, hooks)
+	second := fleetReviewer{epoch: fixtureQualityEpoch, generation: 9, applyReady: true}
+	second.admitApply(t.Context(), authorityPath, receiptPath, pair, request, hooks)
+	if got := first.applySnapshot(pair, hooks); calls != 1 || got == nil || got.IssuedAt != now || got.State != "applied" {
+		t.Fatal("sent a duplicate or lost correlated apply result", calls, got)
+	}
+}
+
 func TestFleetRefreshPersistsSeparatelyAndDoesNotReplaceRunningGeneration(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {

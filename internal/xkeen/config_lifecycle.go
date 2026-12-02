@@ -95,6 +95,24 @@ func (e *ConfigEditor) beginApply(ctx context.Context, baseline, id string) erro
 	return e.writeGeneration("pending.json", pending)
 }
 
+// A policy callback can spend time on runtime readback. Rebind the pending
+// job, the running process and the saved files immediately before native exec.
+func (e *ConfigEditor) verifyPreparedApply(ctx context.Context, baseline, id string) error {
+	pending, err := e.readPending()
+	if err != nil || pending == nil || pending.Expected != baseline || pending.ApplyID != id || pending.ApplyState != "running" {
+		return ErrConfig
+	}
+	process, err := e.configProcess(ctx)
+	if err != nil || process != pending.BeforeProcess {
+		return ErrConfig
+	}
+	saved, err := e.Snapshot(ctx)
+	if err != nil || ctx.Err() != nil || saved.Digest != baseline {
+		return ErrConfig
+	}
+	return nil
+}
+
 // Process exit does not prove a config was loaded. Only an independently seen
 // new Xray process, exact executable/confdir and unchanged saved digest can clear
 // the pending set. Tunnel/DNS quality is a separate observation, never inferred.

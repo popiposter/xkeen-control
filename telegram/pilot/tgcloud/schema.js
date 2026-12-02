@@ -38,3 +38,17 @@ export const fleetRefreshRequest = table("fleet_refresh_request", {
   epoch: text("epoch").notNull(),
   state: text("state").notNull()
 });
+
+export const fleetApplyRequest = table("fleet_apply_request", {
+  slot: integer("slot").primaryKey(),
+  routerId: text("router_id").notNull(),
+  agentId: integer("agent_id").notNull(),
+  ownerId: integer("owner_id").notNull(),
+  rankedAt: integer("ranked_at").notNull(),
+  epoch: text("epoch").notNull(),
+  ref: text("ref").notNull(),
+  token: text("token").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  issuedAt: integer("issued_at").notNull(),
+  state: text("state").notNull()
+});

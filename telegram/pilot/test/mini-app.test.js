@@ -47,6 +47,20 @@ function openApp(webApp, localStorage) {
       showModal() { this.open = true; }
     },
     "confirm-title": {},
+    "preview-apply": { addEventListener(event, handler) { this[event] = handler; } },
+    "apply-status": { dataset: {} },
+    "apply-confirm": {
+      addEventListener(event, handler) { this[event] = handler; },
+      showModal() { this.open = true; }
+    },
+    "apply-title": {},
+    "confirm-apply": {},
+    "apply-preview-status": {},
+    "apply-preview-pools": {},
+    "apply-before": container(),
+    "apply-before-title": {},
+    "apply-after": container(),
+    "apply-after-title": {},
     subscriptions: { hidden: true },
     "subscriptions-status": {},
     "subscriptions-result": container(),
@@ -157,6 +171,93 @@ test("subscription refresh confirms the chosen router and renders its distinct o
   assert.equal(view["subscriptions-result"].children[3].children[1].textContent, 1);
   assert.equal(view["subscriptions-result"].children[3].dataset.attention, "true");
   assert.equal(action.disabled, false);
+});
+
+test("pool apply previews the named router and dispatches only after matching confirmation", () => {
+  const ref = "a".repeat(32);
+  const token = "b".repeat(32);
+  const calls = [];
+  let outcome;
+  const view = openApp({
+    initData: "synthetic", ready() {},
+    Serverless: {
+      call(method, input, reply) {
+        if (method === "poolApply") {
+          calls.push({ ...input });
+          if (input.token) {
+            outcome = { issuedAt: 123, state: "accepted" };
+            reply(null, { issuedAt: 123, state: "requested" });
+            return;
+          }
+          reply(null, { state: "preview", routerId: input.routerId, token, expiresAt: Math.floor(Date.now() / 1000) + 60,
+            before: [{ name: "Париж", countryCode: "FR", kept: false }, { name: "Осло", countryCode: "NO", kept: true }],
+            after: [{ name: "Берлин", countryCode: "DE", kept: false }, { name: "Осло", countryCode: "NO", kept: true }] });
+          return;
+        }
+        reply(null, { routers: [
+          { routerId: "home-fixture", alias: "Дом", connection: "online", xrayRunning: true, qualityEnabled: true },
+          { routerId: "remote-fixture", alias: "Дача", connection: "online", xrayRunning: true, qualityEnabled: true,
+            applyOffer: outcome ? undefined : { ref }, apply: outcome, quality: { state: "completed", candidates: [] } }
+        ] });
+      }
+    }
+  });
+  const button = view["preview-apply"];
+  const dialog = view["apply-confirm"];
+  assert.equal(button.hidden, true);
+  view.router.value = "remote-fixture";
+  view.router.onchange();
+  button.click();
+  assert.match(view["apply-title"].textContent, /«Дача»/);
+  assert.equal(view["apply-before-title"].textContent, "Текущий пул · 2");
+  assert.equal(view["apply-after-title"].textContent, "После применения · 2");
+  assert.equal(view["apply-before"].children[0].children[1].children[1].textContent, "Уйдёт");
+  assert.equal(view["apply-after"].children[0].children[1].children[1].textContent, "Добавится");
+  assert.equal(view["apply-after"].children[1].children[1].children[1].textContent, "Останется");
+  dialog.returnValue = "cancel";
+  dialog.close();
+  assert.deepEqual(calls, [{ routerId: "remote-fixture", ref }]);
+
+  button.click();
+  view.router.value = "home-fixture";
+  view.router.onchange();
+  dialog.returnValue = "start";
+  dialog.close();
+  assert.equal(calls.filter(call => call.token).length, 0);
+
+  view.router.value = "remote-fixture";
+  view.router.onchange();
+  button.click();
+  dialog.returnValue = "start";
+  dialog.close();
+  dialog.close();
+  assert.deepEqual(calls.filter(call => call.token), [{ routerId: "remote-fixture", token }]);
+  assert.equal(view["start-quality"].disabled, true);
+  assert.match(view["apply-status"].textContent, /Роутер меняет пул/);
+  outcome.state = "applied";
+  view.refresh.click();
+  assert.match(view["apply-status"].textContent, /применён и проверен/);
+});
+
+test("a router's apply outcome stays visible after measurement is disabled", () => {
+  const view = openApp({
+    initData: "synthetic", ready() {},
+    Serverless: {
+      call(_method, _input, reply) {
+        reply(null, { routers: [
+          { routerId: "home-fixture", alias: "Дом", connection: "online", qualityEnabled: false,
+            apply: { issuedAt: 123, state: "inspection-required" } },
+          { routerId: "remote-fixture", alias: "Дача", connection: "online", qualityEnabled: false }
+        ] });
+      }
+    }
+  });
+  assert.equal(view.quality.hidden, true);
+  assert.equal(view["apply-status"].hidden, false);
+  assert.match(view["apply-status"].textContent, /Проверьте конфигурацию и журнал/);
+  view.router.value = "remote-fixture";
+  view.router.onchange();
+  assert.equal(view["apply-status"].hidden, true);
 });
 
 test("Mini App switches between distinct router snapshots", () => {

@@ -90,6 +90,10 @@ func (e *ConfigEditor) validateSet(ctx context.Context, candidate ConfigSnapshot
 
 // Caller holds the ordinary panel lease. External CLI/cron are not serialized.
 func (e *ConfigEditor) saveCandidate(ctx context.Context, before ConfigSnapshot, changes map[string][]byte) (string, error) {
+	return e.saveCandidateChecked(ctx, before, changes, nil)
+}
+
+func (e *ConfigEditor) saveCandidateChecked(ctx context.Context, before ConfigSnapshot, changes map[string][]byte, beforeCommit func(context.Context) error) (string, error) {
 	after, err := candidateSet(before, changes)
 	if err != nil {
 		return "", err
@@ -108,6 +112,15 @@ func (e *ConfigEditor) saveCandidate(ctx context.Context, before ConfigSnapshot,
 	current, err := e.Snapshot(ctx)
 	if err != nil || current.Digest != before.Digest {
 		return "", ErrConfig
+	}
+	if beforeCommit != nil {
+		pending, err := e.pendingStatus(ctx, current)
+		if err != nil || pending != nil {
+			return "", ErrConfig
+		}
+		if err := beforeCommit(ctx); err != nil {
+			return "", err
+		}
 	}
 	if e.stagePendingSet(before, changes) != nil {
 		return "", ErrConfig

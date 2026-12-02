@@ -171,6 +171,19 @@ func (e *ConfigEditor) saveDocument(ctx context.Context, baseline, file string, 
 // SaveTexts validates the complete set once, then saves the selected fixed data
 // files together. It never restarts XKeen or silently includes unfinished drafts.
 func (e *ConfigEditor) SaveTexts(ctx context.Context, baseline string, texts map[string]string) (string, error) {
+	return e.saveTexts(ctx, baseline, texts, nil)
+}
+
+// SaveTextsChecked rechecks a typed operation's permission under the editor
+// lease, after validation and before writing a pending generation.
+func (e *ConfigEditor) SaveTextsChecked(ctx context.Context, baseline string, texts map[string]string, beforeCommit func(context.Context) error) (string, error) {
+	if beforeCommit == nil {
+		return "", ErrConfig
+	}
+	return e.saveTexts(ctx, baseline, texts, beforeCommit)
+}
+
+func (e *ConfigEditor) saveTexts(ctx context.Context, baseline string, texts map[string]string, beforeCommit func(context.Context) error) (string, error) {
 	release, err := e.Lease.Acquire(ctx, time.Second)
 	if err != nil {
 		return "", err
@@ -187,5 +200,5 @@ func (e *ConfigEditor) SaveTexts(ctx context.Context, baseline string, texts map
 		}
 		changes[name] = []byte(text)
 	}
-	return e.saveCandidate(ctx, before, changes)
+	return e.saveCandidateChecked(ctx, before, changes, beforeCommit)
 }

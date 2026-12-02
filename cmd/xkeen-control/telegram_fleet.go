@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,6 +84,17 @@ func safeFleetIdentity(identity nodes.ReportIdentity) nodes.ReportIdentity {
 	return identity
 }
 
+func telegramFleetApplyOffer(preview nativequality.TrackedApplyPreview, active []string) *notifications.FleetApplyOffer {
+	if preview.Ref == "" || !slices.Equal(preview.Before, active) {
+		return nil
+	}
+	retained := make([]int, len(preview.After))
+	for i, tag := range preview.After {
+		retained[i] = slices.Index(active, tag) + 1
+	}
+	return &notifications.FleetApplyOffer{Ref: preview.Ref, Retained: retained}
+}
+
 func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []string, state string, now time.Time, identities map[string]nodes.ReportIdentity) notifications.FleetObservation {
 	observation := notifications.FleetObservation{
 		XrayRunning: running || native.APIReachable,
@@ -98,6 +110,9 @@ func telegramFleetObservation(running bool, native xrayapi.Snapshot, tags []stri
 		observation.PoolState = state
 	default:
 		return observation
+	}
+	if state == "resolved" {
+		observation.PoolTags = tags
 	}
 	selectedTag := native.Balancer.NativeSelected
 	if native.Balancer.Override != "" {

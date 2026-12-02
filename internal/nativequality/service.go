@@ -154,6 +154,9 @@ type Service struct {
 	nextMaintenance   time.Time
 	trackedGeneration uint64
 	trackedResult     *Status
+	trackedApplyKey   [32]byte
+	trackedApplyGen   uint64
+	trackedApplyState string
 }
 
 func (s *Service) Read() Status {
@@ -509,24 +512,50 @@ func (s *Service) Stop() {
 func (s *Service) Stage(ctx context.Context, digest string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.cancel != nil || s.recovering || s.status.State != "completed" || s.status.AppliedState == "applied" || s.status.AppliedState == "no-op" || digest == "" || digest != s.status.Digest {
-		return "", ErrUnavailable
+	plan, err := s.prepareRecommendationLocked(ctx, digest)
+	if err != nil {
+		return "", err
 	}
-	costs, err := c1.NativeQualityCostsWithin(s.result, time.Now().UTC(), s.pool, s.stageAge())
+	text, err := replaceRecommendation(plan.routing, plan.index, plan.costs, plan.selected)
 	if err != nil {
 		return "", ErrUnavailable
 	}
+	observatory, err := observatoryForPool(plan.observatory, plan.selected, !s.profile().Constrained)
+	if err != nil {
+		return "", ErrUnavailable
+	}
+	s.status.State = "consumed"
+	return s.Editor.SaveTexts(ctx, digest, map[string]string{"05_routing.json": string(text), "07_observatory.json": string(observatory)})
+}
+
+type preparedRecommendation struct {
+	routing, observatory string
+	index                int
+	targets              []xkeen.ConfigTarget
+	selected             []string
+	costs                []c1.NativeQualityCost
+}
+
+// prepareRecommendationLocked is shared by the panel Stage and remote Apply.
+func (s *Service) prepareRecommendationLocked(ctx context.Context, digest string) (preparedRecommendation, error) {
+	if s.closed || s.cancel != nil || s.recovering || s.status.State != "completed" || s.status.AppliedState == "applied" || s.status.AppliedState == "no-op" || digest == "" || digest != s.status.Digest {
+		return preparedRecommendation{}, ErrUnavailable
+	}
+	costs, err := c1.NativeQualityCostsWithin(s.result, time.Now().UTC(), s.pool, s.stageAge())
+	if err != nil {
+		return preparedRecommendation{}, ErrUnavailable
+	}
 	w, err := s.Editor.Workspace(ctx)
 	if err != nil || w.Pending != nil || !w.TargetsComplete || w.Digest != digest {
-		return "", ErrUnavailable
+		return preparedRecommendation{}, ErrUnavailable
 	}
 	pool, index, err := measurementPool(w.Documents["05_routing.json"].Text, s.Nodes(ctx), w.Targets)
 	if err != nil || strings.Join(pool, "\x00") != strings.Join(s.pool, "\x00") {
-		return "", ErrUnavailable
+		return preparedRecommendation{}, ErrUnavailable
 	}
 	selected := s.rankPool(s.result, costs)
 	if len(selected) < 2 || !exactSelectors(selected, w.Targets) {
-		return "", ErrUnavailable
+		return preparedRecommendation{}, ErrUnavailable
 	}
 	selectedSet := map[string]bool{}
 	for _, tag := range selected {
@@ -538,16 +567,10 @@ func (s *Service) Stage(ctx context.Context, digest string) (string, error) {
 			selectedCosts = append(selectedCosts, cost)
 		}
 	}
-	text, err := replaceRecommendation(w.Documents["05_routing.json"].Text, index, selectedCosts, selected)
-	if err != nil {
-		return "", ErrUnavailable
-	}
-	observatory, err := observatoryForPool(w.Documents["07_observatory.json"].Text, selected, !s.profile().Constrained)
-	if err != nil {
-		return "", ErrUnavailable
-	}
-	s.status.State = "consumed"
-	return s.Editor.SaveTexts(ctx, digest, map[string]string{"05_routing.json": string(text), "07_observatory.json": string(observatory)})
+	return preparedRecommendation{
+		routing: w.Documents["05_routing.json"].Text, observatory: w.Documents["07_observatory.json"].Text,
+		index: index, targets: w.Targets, selected: selected, costs: selectedCosts,
+	}, nil
 }
 
 // routingPool refuses unmanaged selector matches instead of giving them Xray's

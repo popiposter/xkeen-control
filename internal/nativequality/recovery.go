@@ -365,7 +365,7 @@ func (s *Service) recoveryApply(parent context.Context, path string, q quotaRece
 	s.mu.Lock()
 	s.recovery.State, s.recovery.Unusable = "applying", out.Unusable
 	s.mu.Unlock()
-	result := s.applyPool(parent, w.Digest, index, eligible, selected, costs, false, routing, observatory, nil)
+	result := s.applyPool(parent, w.Digest, index, eligible, selected, costs, false, routing, observatory, nil, nil)
 	if !result.inspection {
 		q.InspectionRequired = false
 	}

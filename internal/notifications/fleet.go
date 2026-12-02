@@ -27,6 +27,7 @@ type fleetAuthority struct {
 	AllowQuality  bool   `json:"allowQualityTest,omitempty"`
 	AllowAlerts   bool   `json:"allowAlerts,omitempty"`
 	AllowRefresh  bool   `json:"allowSubscriptionRefresh,omitempty"`
+	AllowApply    bool   `json:"allowPoolApply,omitempty"`
 	modifiedAt    int64
 }
 
@@ -53,6 +54,9 @@ func readFleetAuthority(path string) (fleetAuthority, bool) {
 	}
 	if _, ok := object["allowSubscriptionRefresh"]; ok {
 		fields = append(fields, "allowSubscriptionRefresh")
+	}
+	if _, ok := object["allowPoolApply"]; ok {
+		fields = append(fields, "allowPoolApply")
 	}
 	if _, err := DecodeObject(data, fields...); err != nil {
 		return value, false
@@ -91,17 +95,20 @@ type FleetObservation struct {
 	Pool        []FleetMember `json:"pool"`
 	Selected    int           `json:"selected"`
 	Alerts      []FleetAlert  `json:"alerts,omitempty"`
+	PoolTags    []string      `json:"-"`
 }
 
 type fleetSnapshot struct {
 	RouterID   string `json:"routerId"`
 	ObservedAt int64  `json:"observedAt"`
 	FleetObservation
-	QualityEnabled bool          `json:"qualityEnabled,omitempty"`
-	QualityEpoch   string        `json:"qualityEpoch,omitempty"`
-	Quality        *FleetQuality `json:"quality,omitempty"`
-	RefreshEpoch   string        `json:"refreshEpoch,omitempty"`
-	Refresh        *FleetRefresh `json:"refresh,omitempty"`
+	QualityEnabled bool              `json:"qualityEnabled,omitempty"`
+	QualityEpoch   string            `json:"qualityEpoch,omitempty"`
+	Quality        *FleetQuality     `json:"quality,omitempty"`
+	RefreshEpoch   string            `json:"refreshEpoch,omitempty"`
+	Refresh        *FleetRefresh     `json:"refresh,omitempty"`
+	ApplyOffer     *FleetApplyOffer  `json:"applyOffer,omitempty"`
+	Apply          *FleetApplyStatus `json:"apply,omitempty"`
 }
 
 // RunFleet publishes an opt-in snapshot at most once per minute. Only a
@@ -141,6 +148,16 @@ func runFleet(ctx context.Context, path string, t *telegram, observe func(contex
 		if reviewer.refreshReady && reviewer.epoch != "" {
 			snapshot.RefreshEpoch = reviewer.epoch
 			snapshot.Refresh = reviewer.refreshSnapshot(value, refresh)
+		}
+		if reviewer.applyReady && qualityEpoch != "" {
+			snapshot.Apply = reviewer.applySnapshot(value, quality)
+			if snapshot.PoolState == "resolved" && review != nil && review.State == "completed" &&
+				!reviewer.refreshBusy(refresh) && !reviewer.applyBusy(quality) && reviewer.generation != 0 {
+				preview := quality.PreviewApply(readCtx, reviewer.generation, snapshot.PoolTags)
+				if preview != nil && len(preview.Retained) == len(review.Candidates) {
+					snapshot.ApplyOffer = preview
+				}
+			}
 		}
 		cancel()
 		retry := t.sendFleet(ctx, value, snapshot)

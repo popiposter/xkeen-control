@@ -68,3 +68,19 @@ A Mini App run can save registry changes when the rendered Xray configuration
 stays equivalent. Changes to Xray configuration require review and application
 in the panel. The remote action leaves the automatic subscription schedule
 unchanged. See the [pilot deployment and rollback guide](../telegram/pilot/README.md#обновление-подписок).
+
+## Mini App pool apply
+
+The private fleet Mini App can preview and apply the latest eligible tracked
+speed-test recommendation for one router. Both `allowQualityTest` and
+`allowPoolApply` are required on that router. The preview identifies the router,
+both ordered pools and membership changes. Confirming consumes a short-lived
+token and may briefly interrupt traffic during the native Xray restart.
+
+The router matches the exact recommendation and rechecks local authorisation,
+current files and runtime, pending state, manual override and the inspection
+fence. The existing editor and native job own the joint routing and Observatory
+apply. The Mini App reports success after independent file and runtime readback.
+The same paired operator can see the outcome after either capability is disabled.
+An uncertain result requires inspection through separate management access.
+See the [pilot deployment and rollback guide](../telegram/pilot/README.md#применение-пула-из-рейтинга).
