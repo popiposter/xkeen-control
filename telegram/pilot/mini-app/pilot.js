@@ -4,7 +4,21 @@ const time = document.getElementById("timestamp");
 const refresh = document.getElementById("refresh");
 const fleet = document.getElementById("fleet");
 const pilotTitle = document.getElementById("pilot-title");
+const pageTitle = document.getElementById("page-title");
+const routerContext = document.getElementById("router-context");
+const routerTime = document.getElementById("router-timestamp");
+const tabs = [
+  ["overview", "Роутеры"],
+  ["quality", "Замеры"],
+  ["subscriptions", "Подписки"],
+  ["alerts", "Оповещения"]
+].map(([id, title]) => ({
+  id, title,
+  button: document.getElementById(`tab-${id}`),
+  panel: document.getElementById(`section-${id}`)
+}));
 const qualityPanel = document.getElementById("quality");
+const qualityEmpty = document.getElementById("quality-empty");
 const qualityStatus = document.getElementById("quality-status");
 const qualityResults = document.getElementById("quality-results");
 const recommendation = document.getElementById("quality-recommendation");
@@ -17,15 +31,19 @@ const applyConfirmButton = document.getElementById("confirm-apply");
 const applyPreviewStatus = document.getElementById("apply-preview-status");
 const applyPools = document.getElementById("apply-preview-pools");
 const subscriptionsPanel = document.getElementById("subscriptions");
+const subscriptionsEmpty = document.getElementById("subscriptions-empty");
 const subscriptionsStatus = document.getElementById("subscriptions-status");
 const subscriptionsResult = document.getElementById("subscriptions-result");
 const startSubscriptions = document.getElementById("start-subscriptions");
 const subscriptionsConfirm = document.getElementById("subscriptions-confirm");
-const alertsToggle = document.getElementById("alerts-toggle");
-const alertsPanel = document.getElementById("alerts");
+const alertsTab = document.getElementById("tab-alerts");
 const alertsEmpty = document.getElementById("alerts-empty");
 const alertsList = document.getElementById("alerts-list");
 const alertsUnread = document.getElementById("alerts-unread");
+const panelRouteNote = document.getElementById("panel-route-note");
+const panelOrigin = document.getElementById("panel-origin");
+const panelOriginError = document.getElementById("panel-origin-error");
+const subscriptionPanelLink = document.getElementById("open-subscription-panel");
 const alertsReadKey = "xkeen-pilot-alerts-read-v1";
 const countries = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["ru"], { type: "region", fallback: "none" }) : null;
 let currentRequest;
@@ -40,6 +58,7 @@ let applyPreview;
 let applyExpiry;
 let applyNotice;
 let seenAlerts = loadSeenAlerts();
+let activeTab = tabs[0];
 
 const labels = {
   idle: "Чтобы начать, нажмите «Проверить связь» в личном чате с ботом.",
@@ -92,14 +111,14 @@ function showAlerts() {
   const entries = routers.flatMap(router => (router.alerts ?? []).map(event => ({
     event, alias: router.alias, key: `${router.routerId}/${event.kind}/${event.version ?? event.at}`
   }))).sort((a, b) => b.event.at - a.event.at);
-  if (!alertsPanel.hidden) {
+  if (!fleet.hidden && activeTab.id === "alerts") {
     seenAlerts = new Set([...entries.map(entry => entry.key), ...seenAlerts].slice(0, 64));
     try { window.localStorage.setItem(alertsReadKey, JSON.stringify([...seenAlerts])); } catch {}
   }
   const unread = entries.filter(entry => !seenAlerts.has(entry.key)).length;
   alertsUnread.hidden = unread === 0;
   alertsUnread.textContent = String(unread);
-  alertsToggle.setAttribute("aria-label", unread ? `Оповещения · новых ${unread}` : "Оповещения");
+  alertsTab.setAttribute("aria-label", unread ? `Оповещения · новых ${unread}` : "Оповещения");
   alertsEmpty.hidden = entries.length !== 0;
   alertsList.replaceChildren();
   for (const { event, alias } of entries) {
@@ -111,6 +130,47 @@ function showAlerts() {
     if (detail) row.append(nodeElement("span", "alert-detail", detail));
     alertsList.append(row);
   }
+}
+
+function showSection(tab) {
+  if (tab === activeTab) return;
+  activeTab = tab;
+  const alertsOpen = tab.id === "alerts";
+  routerContext.hidden = alertsOpen;
+  pageTitle.textContent = tab.title;
+  for (const section of tabs) {
+    const selected = section === tab;
+    section.button.setAttribute("aria-selected", String(selected));
+    section.button.tabIndex = selected ? 0 : -1;
+    section.panel.hidden = !selected;
+  }
+  if (alertsOpen) showAlerts();
+  window.scrollTo(0, 0);
+}
+
+function openablePanelOrigin(value) {
+  if (!/^https?:\/\/(?:(?:(?:0|[1-9]\d{0,2})\.){3}(?:0|[1-9]\d{0,2})|\[[a-f0-9:]+\])(?::\d{1,5})?\/?$/i.test(value)) return "";
+  let url;
+  try { url = new URL(value); } catch { return ""; }
+  const localIPv4 = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(url.hostname);
+  const localIPv6 = /^\[f[cd][0-9a-f]{2}:/.test(url.hostname);
+  return localIPv4 || localIPv6 ? url.origin : "";
+}
+
+function showSubscriptionPanelLink() {
+  const value = panelOrigin.value.trim();
+  const destination = openablePanelOrigin(value);
+  const invalid = Boolean(value && !destination);
+  panelOriginError.hidden = !invalid;
+  panelOrigin.setAttribute("aria-invalid", String(invalid));
+  subscriptionPanelLink.hidden = !destination;
+  if (destination) subscriptionPanelLink.href = destination;
+  else subscriptionPanelLink.removeAttribute("href");
+}
+
+function clearPanelOrigin() {
+  panelOrigin.value = "";
+  showSubscriptionPanelLink();
 }
 
 function showPool(members, selected) {
@@ -160,6 +220,7 @@ function showPool(members, selected) {
 
 function showQuality(router) {
   qualityPanel.hidden = !router?.qualityEnabled;
+  qualityEmpty.hidden = !qualityPanel.hidden;
   qualityResults.replaceChildren();
   recommendation.hidden = !router?.quality?.candidates?.length;
   startQuality.disabled = true;
@@ -434,8 +495,8 @@ function showRouter() {
   connection.dataset.state = router?.connection ?? "awaiting";
   xray.textContent = observed ? (router.xrayRunning ? "Работает" : "Процесс не обнаружен") : "Нет данных";
   if (observed && router.connection !== "online") xray.textContent += " на момент снимка";
-  time.hidden = !observed;
-  if (observed) time.textContent = "Снимок от " + new Date(observed * 1000).toLocaleString("ru-RU");
+  routerTime.textContent = observed ? new Date(observed * 1000).toLocaleString("ru-RU") : "Ожидается";
+  panelRouteNote.textContent = `Подключитесь к сети роутера «${router?.alias ?? ""}». Ссылки подписок вводятся в его локальной панели.`;
   const members = router?.pool ?? [];
   const healthy = members.filter(member => member.state === "up").length;
   const observedCount = members.filter(member => member.state !== "unobserved").length;
@@ -452,6 +513,7 @@ function showRouter() {
   showQuality(router);
   showApply(router);
   showSubscriptions(router);
+  subscriptionsEmpty.hidden = !subscriptionsPanel.hidden;
 }
 
 function showFleet(results) {
@@ -466,12 +528,15 @@ function showFleet(results) {
     choice.append(option);
   }
   if (routers.some(router => router.routerId === selected)) choice.value = selected;
-  choice.onchange = showRouter;
+  if (choice.value !== selected) clearPanelOrigin();
+  choice.onchange = () => {
+    clearPanelOrigin();
+    showRouter();
+  };
   fleet.hidden = false;
   pilotTitle.hidden = true;
   status.textContent = "";
   showRouter();
-  alertsToggle.disabled = false;
   showAlerts();
 }
 
@@ -479,9 +544,8 @@ function hideFleet() {
   routers = [];
   fleet.hidden = true;
   pilotTitle.hidden = false;
-  alertsToggle.disabled = true;
-  alertsToggle.setAttribute("aria-expanded", "false");
-  alertsPanel.hidden = true;
+  clearPanelOrigin();
+  showSection(tabs[0]);
   showAlerts();
 }
 
@@ -579,10 +643,22 @@ if (!webApp?.initData || typeof webApp.Serverless?.call !== "function") {
     subscriptionTarget = undefined;
   });
   refresh.addEventListener("click", load);
-  alertsToggle.addEventListener("click", () => {
-    alertsPanel.hidden = !alertsPanel.hidden;
-    alertsToggle.setAttribute("aria-expanded", String(!alertsPanel.hidden));
-    showAlerts();
+  panelOrigin.addEventListener("input", showSubscriptionPanelLink);
+  tabs.forEach((tab, index) => {
+    tab.button.addEventListener("click", () => showSection(tab));
+    tab.button.addEventListener("keydown", event => {
+      const positions = {
+        ArrowLeft: (index + tabs.length - 1) % tabs.length,
+        ArrowRight: (index + 1) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1
+      };
+      if (!Object.hasOwn(positions, event.key)) return;
+      event.preventDefault();
+      const next = tabs[positions[event.key]];
+      showSection(next);
+      next.button.focus({ preventScroll: true });
+    });
   });
   load();
 }
