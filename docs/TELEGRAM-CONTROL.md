@@ -54,3 +54,17 @@ prompts or submit arbitrary shell/config input. An unknown job is never replayed
 Qualification uses synthetic provider fixtures, real local native-process fixtures
 and mocked browser APIs. Live bot acceptance requires an operator-configured
 private token/user/chat; no message is sent merely by visiting settings.
+
+## Mini App subscription refresh
+
+The private fleet Mini App supports a confirmed subscription refresh on one
+selected router. Enable it per router with `allowSubscriptionRefresh` in the
+protected fleet settings after deploying the compatible Serverless receiver
+and installing v0.4.34 or later. The panel checks the pinned fleet identities,
+request freshness and its durable receipt before admitting one pass through
+enabled subscriptions. The Mini App displays aggregate counts for that run.
+
+A Mini App run can save registry changes when the rendered Xray configuration
+stays equivalent. Changes to Xray configuration require review and application
+in the panel. The remote action leaves the automatic subscription schedule
+unchanged. See the [pilot deployment and rollback guide](../telegram/pilot/README.md#обновление-подписок).
