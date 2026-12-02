@@ -1,5 +1,5 @@
 import { validId } from "./protocol.js";
-import { dispatchFleetRequest, validQualityEpoch } from "./quality.js";
+import { applyInProgress, dispatchFleetRequest, validQualityEpoch } from "./quality.js";
 
 const counts = ["total", "changed", "unchanged", "deferred", "review", "failed"];
 const states = ["queued", "running", "completed", "refused", "unknown"];
@@ -30,7 +30,7 @@ export async function requestRefresh(db, api, pairings, view, routerId, now) {
   if (slot < 0 || !validQualityEpoch(router?.refreshEpoch) || router.connection !== "online" || !router.xrayRunning) {
     return { state: "unavailable" };
   }
-  if (["requested", "queued", "running"].includes(router.refresh?.state) ||
+  if (applyInProgress(router.apply) || ["requested", "queued", "running"].includes(router.refresh?.state) ||
       ["requested", "rtt", "speed"].includes(router.quality?.state)) return { state: "busy" };
   return dispatchFleetRequest(db, api, pairings[slot], slot, router.refreshEpoch, now, "refresh");
 }

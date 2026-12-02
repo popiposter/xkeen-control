@@ -423,6 +423,11 @@ func main() {
 			Read: func(generation uint64) notifications.FleetQuality {
 				return telegramFleetQuality(qualityService.ReadTracked(generation), generation, nodeManager.ReportIdentities)
 			},
+			PreviewApply: func(ctx context.Context, generation uint64, active []string) *notifications.FleetApplyOffer {
+				return telegramFleetApplyOffer(qualityService.PreviewTrackedApply(ctx, generation), active)
+			},
+			StartApply: qualityService.StartTrackedApply,
+			ReadApply:  qualityService.ReadTrackedApply,
 		}, notifications.FleetRefreshHooks{
 			Start: subscriptionRefresher.StartTrackedRefresh,
 			Read: func(generation uint64) notifications.FleetRefresh {

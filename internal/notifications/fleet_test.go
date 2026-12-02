@@ -80,17 +80,23 @@ func TestFleetSnapshotFitsWithFullPoolAndQualityIdentities(t *testing.T) {
 	}
 	snapshot := fleetSnapshot{
 		RouterID: strings.Repeat("x", 24), ObservedAt: observed,
-		FleetObservation: FleetObservation{XrayRunning: true, Observatory: true, PoolState: "degraded", Pool: pool, Selected: 6, Alerts: alerts},
-		QualityEnabled:   true, QualityEpoch: strings.Repeat("a", 32),
+		FleetObservation: FleetObservation{XrayRunning: true, Observatory: true, PoolState: "resolved", Pool: pool,
+			Selected: 6, Alerts: alerts, PoolTags: []string{"private-native-tag"}},
+		QualityEnabled: true, QualityEpoch: strings.Repeat("a", 32),
 		Quality: &FleetQuality{IssuedAt: observed, FinishedAt: observed, State: "completed",
 			Eligible: 8192, Probed: 8192, Measured: 8192, Candidates: candidates},
 		RefreshEpoch: strings.Repeat("a", 32),
 		Refresh: &FleetRefresh{IssuedAt: observed, State: "completed", Total: 32,
 			Changed: 10, Unchanged: 10, Deferred: 10, Review: 1, Failed: 1},
+		ApplyOffer: &FleetApplyOffer{Ref: strings.Repeat("a", 32), Retained: []int{1, 0, 3, 0, 5, 6}},
+		Apply:      &FleetApplyStatus{IssuedAt: observed, State: "inspection-required"},
 	}
 	wire, err := json.Marshal(snapshot)
 	if err != nil || len(fleetPrefix)+len(wire) > fleetLimit {
 		t.Fatalf("named snapshot does not fit the wire budget: %d bytes, error %v", len(wire)+len(fleetPrefix), err)
+	}
+	if strings.Contains(string(wire), "private-native-tag") {
+		t.Fatal("pool apply offer exposed a native tag")
 	}
 }
 

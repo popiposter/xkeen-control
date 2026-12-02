@@ -2,6 +2,10 @@ import { validId } from "./protocol.js";
 
 const requestTTL = 120;
 
+export function applyInProgress(status) {
+  return ["requested", "accepted"].includes(status?.state);
+}
+
 export function validQualityEpoch(epoch) {
   return typeof epoch === "string" && epoch.length === 32 && /^[a-f0-9]{32}$/.test(epoch);
 }
@@ -44,7 +48,7 @@ export async function requestQuality(db, api, pairings, view, routerId, now) {
       router.connection !== "online" || !router.xrayRunning) {
     return { state: "unavailable" };
   }
-  if (["requested", "rtt", "speed"].includes(router.quality?.state) ||
+  if (applyInProgress(router.apply) || ["requested", "rtt", "speed"].includes(router.quality?.state) ||
       ["requested", "queued", "running"].includes(router.refresh?.state)) return { state: "busy" };
   const pair = pairings[slot];
   return dispatchFleetRequest(db, api, pair, slot, router.qualityEpoch, now, "quality");

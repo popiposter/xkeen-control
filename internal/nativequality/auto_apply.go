@@ -2,6 +2,7 @@ package nativequality
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"regexp"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/popiposter/xkeen-control/internal/c1"
 	"github.com/popiposter/xkeen-control/internal/configjson"
+	"github.com/popiposter/xkeen-control/internal/xkeen"
 	"github.com/popiposter/xkeen-control/internal/xrayapi"
 )
 
@@ -188,7 +190,7 @@ func (s *Service) applySweep(parent context.Context, result c1.AdaptiveResult, d
 		s.mu.Lock()
 		s.status.PoolDecision = "observatory-repair"
 		s.mu.Unlock()
-		s.recordPoolApply(s.applyPool(parent, digest, index, pool, currentActive, nil, true, w.Documents["05_routing.json"].Text, observatory, s.onApplyJob), currentActive)
+		s.recordPoolApply(s.applyPool(parent, digest, index, pool, currentActive, nil, true, w.Documents["05_routing.json"].Text, observatory, s.onApplyJob, nil), currentActive)
 		s.mu.Lock()
 		if s.status.AppliedState == "applied" {
 			// Keep the policy that retained the pool visible to the operator.
@@ -208,7 +210,7 @@ func (s *Service) applySweep(parent context.Context, result c1.AdaptiveResult, d
 		s.applyOutcome("not-applied", decision, false)
 		return
 	}
-	s.recordPoolApply(s.applyPool(parent, digest, index, pool, selected, selectedCosts, false, w.Documents["05_routing.json"].Text, observatory, s.onApplyJob), selected)
+	s.recordPoolApply(s.applyPool(parent, digest, index, pool, selected, selectedCosts, false, w.Documents["05_routing.json"].Text, observatory, s.onApplyJob, nil), selected)
 }
 
 // balancerSelector returns the literal selector entries of the balancer at
@@ -270,7 +272,7 @@ type poolApply struct {
 // inspection-required (REQ-010). Reviews and REQ-009 recovery share it.
 // With keepRouting, 05 is kept byte for byte and only 07 is saved: the
 // observatory repair of a pool the review keeps.
-func (s *Service) applyPool(parent context.Context, digest string, index int, pool, selected []string, selectedCosts []c1.NativeQualityCost, keepRouting bool, routing, observatory string, onJob func(string)) poolApply {
+func (s *Service) applyPool(parent context.Context, digest string, index int, pool, selected []string, selectedCosts []c1.NativeQualityCost, keepRouting bool, routing, observatory string, onJob func(string), guard func(context.Context) error) poolApply {
 	concurrent := !s.profile().Constrained
 	fail := func(state, reason string) poolApply {
 		return poolApply{state: state, reason: reason, inspection: state == "inspection-required"}
@@ -296,8 +298,17 @@ func (s *Service) applyPool(parent context.Context, digest string, index int, po
 	if !keepRouting {
 		texts["05_routing.json"] = string(proposed)
 	}
-	saved, err := s.Editor.SaveTexts(saveCtx, digest, texts)
+	save := s.Editor.SaveTexts
+	if guard != nil {
+		save = func(ctx context.Context, baseline string, texts map[string]string) (string, error) {
+			return s.Editor.SaveTextsChecked(ctx, baseline, texts, guard)
+		}
+	}
+	saved, err := save(saveCtx, digest, texts)
 	saveCancel()
+	if errors.Is(err, errTrackedApplyRefused) {
+		return fail("refused", "remote-admission-changed")
+	}
 	if err != nil {
 		return fail("inspection-required", "save-outcome-unknown")
 	}
@@ -312,7 +323,12 @@ func (s *Service) applyPool(parent context.Context, digest string, index int, po
 	if poolErr != nil || activeErr != nil || strings.Join(postPool, "\x00") != strings.Join(pool, "\x00") || !samePoolMembers(postActive, selected) || !observatoryMatchesPool(post.Documents["07_observatory.json"].Text, selected, concurrent) {
 		return fail("inspection-required", "saved-membership-unconfirmed")
 	}
-	job, err := s.Jobs.ApplyConfigs(sweepJobOwner, s.Editor, saved)
+	var job xkeen.JobView
+	if guard != nil {
+		job, err = s.Jobs.ApplyConfigsChecked(sweepJobOwner, s.Editor, saved, guard)
+	} else {
+		job, err = s.Jobs.ApplyConfigs(sweepJobOwner, s.Editor, saved)
+	}
 	if err != nil {
 		return fail("inspection-required", "apply-admission-unknown")
 	}

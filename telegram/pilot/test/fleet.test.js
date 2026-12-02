@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { validatePairings } from "../configure.js";
 import { fleetKeyboard, fleetStore, routerSummary } from "../tgcloud/lib/fleet.js";
+import { confirmApply, previewApply } from "../tgcloud/lib/apply.js";
 import { requestQuality } from "../tgcloud/lib/quality.js";
 import { requestRefresh } from "../tgcloud/lib/refresh.js";
 
@@ -23,7 +24,7 @@ function message(pair, overrides = {}, delivered = now, sequence = 42) {
   };
 }
 
-function fixture(t) {
+function fixture(t, withApply = false) {
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
   sqlite.exec(`CREATE TABLE fleet_snapshot (slot INTEGER PRIMARY KEY,
@@ -35,12 +36,95 @@ function fixture(t) {
   sqlite.exec(`CREATE TABLE fleet_refresh_request (slot INTEGER PRIMARY KEY,
     router_id TEXT NOT NULL, agent_id INTEGER NOT NULL, issued_at INTEGER NOT NULL,
     epoch TEXT NOT NULL, state TEXT NOT NULL)`);
+  if (withApply) sqlite.exec(`CREATE TABLE fleet_apply_request (slot INTEGER PRIMARY KEY,
+    router_id TEXT NOT NULL, agent_id INTEGER NOT NULL, owner_id INTEGER NOT NULL,
+    ranked_at INTEGER NOT NULL, epoch TEXT NOT NULL, ref TEXT NOT NULL, token TEXT NOT NULL,
+    expires_at INTEGER NOT NULL, issued_at INTEGER NOT NULL, state TEXT NOT NULL)`);
   const db = {
     run(sql, params) { return { rowsAffected: sqlite.prepare(sql).run(params).changes }; },
     all(sql) { return sqlite.prepare(sql).all(); }
   };
   return { db, fleet: fleetStore(db, [home, remote]) };
 }
+
+test("apply requires one exact operator and router confirmation and retains the verified outcome", async t => {
+  const { db, fleet } = fixture(t, true);
+  const ref = "b".repeat(32);
+  const rankedAt = now - 100;
+  const payload = {
+    qualityEnabled: true, qualityEpoch: epoch,
+    quality: { issuedAt: rankedAt, finishedAt: now - 1, state: "completed", eligible: 5, probed: 5, measured: 2,
+      candidates: [{ name: "Reykjavik", countryCode: "IS" }, { name: "Oslo", countryCode: "NO" }] },
+    pool: [{ state: "up", name: "Oslo", countryCode: "NO" }, { state: "up", name: "Paris", countryCode: "FR" }],
+    applyOffer: { ref, retained: [0, 1] }
+  };
+  for (const [index, pair] of [home, remote].entries()) {
+    db.run("INSERT INTO fleet_request VALUES (:slot, :router, :agent, :issued, :epoch, 'sent')",
+      { ":slot": index + 1, ":router": pair.routerId, ":agent": pair.agentBotId, ":issued": rankedAt, ":epoch": epoch });
+    await fleet.receive(message(pair, payload), now);
+  }
+  const [atHome, away] = await fleet.list(now);
+  const owner = 42;
+  let sends = [];
+  const api = { async sendMessage(request) {
+    sends.push(request);
+    throw new Error("ambiguous response after send");
+  } };
+  assert.equal((await previewApply(db, home, 0, atHome, owner, "c".repeat(32), now)).state, "unavailable");
+  const preview = await previewApply(db, home, 0, atHome, owner, ref, now);
+  assert.equal(preview.alias, home.alias);
+  assert.equal(preview.routerId, home.routerId);
+  assert.deepEqual(preview.before, [
+    { name: "Oslo", countryCode: "NO", kept: true }, { name: "Paris", countryCode: "FR", kept: false }
+  ]);
+  assert.deepEqual(preview.after, [
+    { name: "Reykjavik", countryCode: "IS", kept: false }, { name: "Oslo", countryCode: "NO", kept: true }
+  ]);
+  assert.equal(sends.length, 0);
+  assert.equal((await confirmApply(db, api, remote, 1, away, owner, preview.token, now + 1)).state, "unavailable");
+  assert.equal((await confirmApply(db, api, home, 0, atHome, owner + 1, preview.token, now + 1)).state, "unavailable");
+  assert.equal((await confirmApply(db, api, home, 0, atHome, owner, preview.token, now + 120)).state, "unavailable");
+  const second = await previewApply(db, home, 0, atHome, owner, ref, now + 2);
+  assert.notEqual(second.token, preview.token);
+  assert.equal((await confirmApply(db, api, home, 0, atHome, owner, preview.token, now + 3)).state, "unavailable");
+  const claimedAt = now + 4;
+  const responses = await Promise.all([1, 2].map(() => confirmApply(db, api, home, 0, atHome, owner, second.token, claimedAt)));
+  assert.deepEqual(responses.map(value => value.state), ["unknown", "unavailable"]);
+  assert.deepEqual(sends, [{ chat_id: home.agentBotId, text: "xkeen-pool-apply-v1:" +
+    JSON.stringify({ routerId: home.routerId, issuedAt: claimedAt, epoch, ref }) }]);
+  assert.equal((await previewApply(db, home, 0, atHome, owner, ref, now + 5)).state, "unavailable");
+  assert.equal((await fleet.list(now + 5))[0].apply.state, "unknown");
+
+  await fleet.receive(message(home, { ...payload, apply: { issuedAt: claimedAt - 1, state: "applied" } }, now + 40, 43), now + 40);
+  assert.equal((await fleet.list(now + 40))[0].apply.state, "unknown");
+  await fleet.receive(message(home, { ...payload, apply: { issuedAt: claimedAt, state: "applied" } }, now + 80, 44), now + 80);
+  const [settled, other] = await fleet.list(now + 80);
+  assert.deepEqual(settled.apply, { issuedAt: claimedAt, state: "applied" });
+  assert.equal(settled.applyOffer, undefined);
+  assert.equal(other.apply, undefined);
+  assert.equal(db.all("SELECT state FROM fleet_apply_request")[0].state, "applied");
+});
+
+test("malformed pool offer is rejected and an overtaken preview cannot dispatch", async t => {
+  const { db, fleet } = fixture(t, true);
+  const rank = now - 50;
+  db.run("INSERT INTO fleet_request VALUES (1, :router, :agent, :issued, :epoch, 'sent')",
+    { ":router": home.routerId, ":agent": home.agentBotId, ":issued": rank, ":epoch": epoch });
+  const fields = {
+    qualityEnabled: true, qualityEpoch: epoch,
+    quality: { issuedAt: rank, state: "completed", eligible: 5, probed: 5, measured: 2, candidates: [{}, {}] },
+    applyOffer: { ref: "d".repeat(32), retained: [1, 1] }
+  };
+  await fleet.receive(message(home, fields), now);
+  assert.equal((await fleet.list(now))[0].connection, "awaiting");
+  fields.applyOffer.retained = [1, 0];
+  await fleet.receive(message(home, fields), now);
+  const [shown] = await fleet.list(now);
+  const preview = await previewApply(db, home, 0, shown, 42, fields.applyOffer.ref, now);
+  db.run("UPDATE fleet_request SET issued_at = :now WHERE slot = 1", { ":now": now + 1 });
+  const api = { sendMessage() { assert.fail("stale confirmation dispatched"); } };
+  assert.equal((await confirmApply(db, api, home, 0, shown, 42, preview.token, now + 2)).state, "unavailable");
+});
 
 test("both pinned routers report independent health and stale or missing transport", async t => {
   const { fleet } = fixture(t);

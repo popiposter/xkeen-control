@@ -55,7 +55,11 @@
         <p id="quality-status" role="status"></p>
         <h3 id="quality-recommendation" hidden>Рекомендация по результатам замеров</h3>
         <ol id="quality-results" class="node-list" role="list"></ol>
-        <button id="start-quality" type="button" disabled>Запустить тест</button>
+        <div class="quality-actions">
+          <button id="start-quality" type="button" disabled>Запустить тест</button>
+          <button id="preview-apply" type="button" hidden disabled>Предпросмотр пула</button>
+        </div>
+        <p id="apply-status" role="status" hidden></p>
       </section>
       <section id="subscriptions" aria-labelledby="subscriptions-title" hidden>
         <h2 id="subscriptions-title">Подписки</h2>
@@ -79,6 +83,25 @@
     <form method="dialog">
       <button value="cancel" autofocus>Отмена</button>
       <button value="start">Обновить</button>
+    </form>
+  </dialog>
+  <dialog id="apply-confirm" aria-labelledby="apply-title">
+    <h2 id="apply-title"></h2>
+    <p id="apply-preview-status" role="status"></p>
+    <div id="apply-preview-pools" class="apply-preview-pools" hidden>
+      <section aria-labelledby="apply-before-title">
+        <h3 id="apply-before-title"></h3>
+        <ol id="apply-before" class="apply-members" role="list"></ol>
+      </section>
+      <section aria-labelledby="apply-after-title">
+        <h3 id="apply-after-title"></h3>
+        <ol id="apply-after" class="apply-members" role="list"></ol>
+      </section>
+    </div>
+    <p class="apply-warning">Xray перезапустится. VPN и связь с Mini App могут прерваться. Для проверки роутера при обрыве нужен отдельный доступ к панели.</p>
+    <form method="dialog">
+      <button value="cancel" autofocus>Отмена</button>
+      <button id="confirm-apply" value="start" disabled>Применить пул</button>
     </form>
   </dialog>
 </body>

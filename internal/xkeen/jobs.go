@@ -89,6 +89,15 @@ func (m *Jobs) ApplyConfigs(owner string, editor *ConfigEditor, baseline string)
 	return m.start(owner, CommandRequest{Action: "restart"}, editor, baseline, nil)
 }
 
+// ApplyConfigsChecked runs the same native Apply with a final policy check
+// under the job lease, immediately before starting the native command.
+func (m *Jobs) ApplyConfigsChecked(owner string, editor *ConfigEditor, baseline string, check func(context.Context) error) (JobView, error) {
+	if editor == nil || editor.Lease != m.Lease || check == nil {
+		return JobView{}, ErrConfig
+	}
+	return m.startWithPolicy(owner, CommandRequest{Action: "restart"}, editor, baseline, nil, check)
+}
+
 func (m *Jobs) StartConfigured(owner string, request CommandRequest, editor *ConfigEditor, baseline string) (JobView, error) {
 	if editor == nil || editor.Lease != m.Lease || request.Action != "start" && request.Action != "restart" {
 		return JobView{}, ErrConfig
