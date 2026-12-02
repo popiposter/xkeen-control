@@ -110,11 +110,31 @@ test("the fleet alert inbox retains safe events and isolates reassigned pairs", 
   assert.deepEqual((await fleet.list(now + 122))[0].alerts, [recovery, release]);
   assert.equal((await fleet.list(now + 122))[1].alerts, undefined);
   assert.deepEqual((await fleet.list(now + 7 * 86400 + 31))[0].alerts, []);
+  const [cleaned] = await db.all("SELECT body FROM fleet_snapshot WHERE slot = 1");
+  assert.deepEqual(JSON.parse(cleaned.body).alerts, []);
 
   const newPair = { ...home, agentBotId: 105 };
   const reassigned = fleetStore(db, [newPair, remote]);
   await reassigned.receive(message(newPair, {}, now + 183, 41), now + 183);
   assert.equal((await reassigned.list(now + 183))[0].alerts, undefined);
+});
+
+test("traffic from another router prunes dormant events and an empty fleet prunes removed pairs", async t => {
+  const { db, fleet } = fixture(t);
+  const old = { at: now - 7 * 86400, kind: "recovery", state: "provisional" };
+  await fleet.receive(message(home, { alerts: [old] }), now);
+  const later = now + 61;
+  const recent = { at: later, kind: "maintenance", state: "completed", valid: 17 };
+  await fleet.receive(message(remote, { alerts: [recent] }, later), later);
+  const readStored = async slot => {
+    const [row] = await db.all("SELECT body FROM fleet_snapshot WHERE slot = " + slot);
+    return JSON.parse(row.body);
+  };
+  assert.deepEqual((await readStored(1)).alerts, []);
+  assert.deepEqual((await readStored(2)).alerts, [recent]);
+  assert.deepEqual(await fleetStore(db, []).list(later), []);
+  assert.equal((await readStored(2)).alerts, undefined);
+  assert.equal((await readStored(2)).selected, 1);
 });
 
 test("the cloud keeps at most eight recent events per router", async t => {
