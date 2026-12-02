@@ -2,6 +2,38 @@
 
 ## Current release
 
+Signed stable [v0.4.35](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.35)
+was published on 2026-12-02 from source
+`231218ee709b9165bddd338c133cc58e9e7a5569`, tree
+`e0755576784e0d616063fb7b4b37436a1ca3baab`, source epoch `1796232829`.
+Independent review and exact local FULL passed for the Mini App feature
+[PR #271](https://github.com/popiposter/xkeen-control/pull/271) and test-only
+[PR #272](https://github.com/popiposter/xkeen-control/pull/272). The released
+tree equals the tree tested at `a5b7f092dc2d1a02035bec5f128f93c1211cab02`.
+
+The first hosted [run #46933307984](https://github.com/popiposter/xkeen-control/actions/runs/46933307984)
+stopped at a timeout in the updater's filesystem sync test before signing.
+The corrected fixture runs the real probe on verified tmpfs. The subsequent
+protected [run #46933801565](https://github.com/popiposter/xkeen-control/actions/runs/46933801565)
+passed hosted qualification and signed publication. Ten fresh public downloads
+passed both pinned-key signatures, both signed asset inventories and all nine
+checksums. Static ARM64 and MIPS soft-float checks passed. The published MIPS
+binary reported the exact stable version and source under emulation.
+
+| Binary | Bytes | SHA256 |
+| --- | ---: | --- |
+| linux/arm64 | 16,777,376 | `329548c0083a147faa5c6035cd056ca6f5a243057d1de70e9aff2527d7264aab` |
+| linux/mipsle soft-float | 19,333,311 | `93c1d9e8fa8a01e13caad28fe046444205d1589fef709354e0c3f05fa571c3a5` |
+
+The compatible Telegram receiver and Mini App are live after an additive
+database migration. Served assets matched the reviewed files, and both
+v0.4.34 senders continued reporting. The new action previews the current and
+recommended pools for the selected router, then consumes a short-lived
+confirmation for that recommendation. Installation, opt-in and live
+application remain open in [#255](https://github.com/popiposter/xkeen-control/issues/255).
+
+## Historical stable 0.4.34
+
 Signed stable [v0.4.34](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.34)
 was published on 2026-12-02 from independently reviewed
 [PR #268](https://github.com/popiposter/xkeen-control/pull/268) and exact merged
