@@ -125,8 +125,12 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--focus); ou
 .latency-bar[data-level="elevated"] { background: var(--warn-fill); }
 .latency-bar[data-level="high"] { background: var(--down-fill); }
 
-#quality { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
-#quality-status, dialog p { margin: .5rem 0 .7rem; color: var(--muted); font-size: .85rem; }
+#quality, #subscriptions { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+#quality-status, #subscriptions-status, dialog p { margin: .5rem 0 .7rem; color: var(--muted); font-size: .85rem; }
+.subscription-counts { margin: .45rem 0 .75rem; padding: 0; list-style: none; font-size: .84rem; }
+.subscription-counts:empty { display: none; }
+.subscription-counts li { display: flex; justify-content: space-between; gap: .75rem; border-bottom: 1px solid var(--line); padding-block: .3rem; }
+.subscription-counts li[data-attention="true"] { color: var(--warn); }
 #quality-results { margin: .45rem 0 .75rem; }
 .quality-row { grid-template-columns: minmax(0, 1fr); gap: .24rem; }
 .quality-metrics { margin-top: 0; color: var(--text); font-size: .78rem; }

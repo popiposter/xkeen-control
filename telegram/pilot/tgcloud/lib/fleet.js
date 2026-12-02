@@ -1,5 +1,6 @@
 import { fresh, privateMessage, stripUnsafeNodeIdentity, utf8Length, validId } from "./protocol.js";
 import { projectedQuality, validQuality, validQualityEpoch } from "./quality.js";
+import { projectedRefresh, validRefresh } from "./refresh.js";
 
 const prefix = "xkeen-fleet-v1:";
 const fleetLimit = 3584;
@@ -54,6 +55,8 @@ function parseSnapshot(message, pairing, now) {
   if (value?.qualityEnabled === true) fields.push("qualityEnabled");
   if (value?.qualityEnabled === true && validQualityEpoch(value.qualityEpoch)) fields.push("qualityEpoch");
   if (value?.qualityEnabled === true && validQuality(value.quality, value.observedAt)) fields.push("quality");
+  if (validQualityEpoch(value?.refreshEpoch)) fields.push("refreshEpoch");
+  if (validQualityEpoch(value?.refreshEpoch) && validRefresh(value.refresh, value.observedAt)) fields.push("refresh");
   if (!exactFields(value, fields) ||
       value.routerId !== pairing.routerId || !fresh(value.observedAt, now) || value.observedAt > message.date + 5 ||
       typeof value.xrayRunning !== "boolean" || typeof value.observatory !== "boolean" ||
@@ -167,6 +170,9 @@ export function fleetStore(db, pairings = []) {
       const requests = rows.some(row => JSON.parse(row.body).qualityEnabled)
         ? await db.all("SELECT * FROM fleet_request WHERE slot BETWEEN 1 AND 8")
         : [];
+      const refreshRequests = rows.some(row => validQualityEpoch(JSON.parse(row.body).refreshEpoch))
+        ? await db.all("SELECT * FROM fleet_refresh_request WHERE slot BETWEEN 1 AND 8")
+        : [];
       return pairings.map((pairing, index) => {
         const row = rows.find(row => row.slot === index + 1 && row.router_id === pairing.routerId &&
           row.agent_id === pairing.agentBotId);
@@ -178,9 +184,12 @@ export function fleetStore(db, pairings = []) {
         if (Array.isArray(snapshot.alerts)) snapshot.alerts = snapshot.alerts.filter(event => validAlert(event, now));
         const request = requests.find(request => request.slot === row.slot && request.agent_id === row.agent_id &&
           request.router_id === row.router_id);
+        const refresh = refreshRequests.find(request => request.slot === row.slot && request.agent_id === row.agent_id &&
+          request.router_id === row.router_id);
         return { ...snapshot, ...detail, connection, receivedAt: row.received_at,
           qualityEnabled: snapshot.qualityEnabled === true && validQualityEpoch(snapshot.qualityEpoch),
-          quality: projectedQuality(snapshot, request, now) };
+          quality: projectedQuality(snapshot, request, now),
+          refresh: projectedRefresh(snapshot, refresh, now) };
       });
     }
   };

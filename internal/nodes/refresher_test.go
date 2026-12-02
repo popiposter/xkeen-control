@@ -208,6 +208,51 @@ func TestAutomaticRefreshNoopDoesNotAdmitOrWrite(t *testing.T) {
 	}
 }
 
+func TestTrackedRefreshReportsOnlyItsOwnBatchAndProtectsActivePool(t *testing.T) {
+	for _, spec := range []struct {
+		name, body        string
+		review, unchanged int
+	}{
+		{"working member replaced", syntheticProfileTwo, 1, 0},
+		{"broad pool would gain a member", syntheticProfile + "\n" + syntheticProfileTwo, 1, 0},
+		{"unchanged", syntheticProfile, 0, 1},
+	} {
+		t.Run(spec.name, func(t *testing.T) {
+			registry := refresherRegistry(t, true)
+			fetcher := &countingSubscriptionFetcher{body: []byte(spec.body)}
+			manager, store, active := testManager(t, &registry, fetcher)
+			manager.managedCoordinator = &managedRefreshCoordinator{}
+			r := NewSubscriptionRefresher(manager)
+			r.started = true
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			pool := func(context.Context) ([]string, []string, string) {
+				return []string{registry.Nodes[0].OutboundTag}, []string{"proxy-node-"}, "resolved"
+			}
+			generation, err := r.StartTrackedRefresh(ctx, func() bool { return true }, pool)
+			if err != nil || r.ReadTrackedRefresh(generation).State != "queued" {
+				t.Fatal("refresh did not enter the existing scheduler")
+			}
+			if _, err := r.StartTrackedRefresh(ctx, func() bool { return true }, pool); err == nil {
+				t.Fatal("a second tracked refresh was admitted while queued")
+			}
+			r.runTrackedRefresh(t.Context(), <-r.tracked)
+			status := r.ReadTrackedRefresh(generation)
+			want := TrackedRefreshStatus{State: "completed", Total: 1, Review: spec.review, Unchanged: spec.unchanged}
+			if status != want || fetcher.calls != 1 || r.ReadTrackedRefresh(generation+1).State != "unknown" {
+				t.Fatalf("unexpected result %+v", status)
+			}
+			current, err := store.Load()
+			if err != nil || !sameRegistry(current, registry) {
+				t.Fatal("tracked refresh modified a protected registry")
+			}
+			if _, err := os.Stat(active); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("tracked refresh wrote active outbounds")
+			}
+		})
+	}
+}
+
 func TestAutomaticRefreshDefersForLivePreviewAndPreservesOperatorToken(t *testing.T) {
 	registry := refresherRegistry(t, true)
 	fetcher := &countingSubscriptionFetcher{body: []byte(syntheticProfileTwo)}

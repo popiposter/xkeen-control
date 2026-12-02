@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { validatePairings } from "../configure.js";
 import { fleetKeyboard, fleetStore, routerSummary } from "../tgcloud/lib/fleet.js";
 import { requestQuality } from "../tgcloud/lib/quality.js";
+import { requestRefresh } from "../tgcloud/lib/refresh.js";
 
 const now = 1_800_000_000;
 const epoch = "0123456789abcdef0123456789abcdef";
@@ -31,6 +32,9 @@ function fixture(t) {
   sqlite.exec(`CREATE TABLE fleet_request (slot INTEGER PRIMARY KEY,
     router_id TEXT NOT NULL, agent_id INTEGER NOT NULL, issued_at INTEGER NOT NULL,
     epoch TEXT NOT NULL DEFAULT '', state TEXT NOT NULL)`);
+  sqlite.exec(`CREATE TABLE fleet_refresh_request (slot INTEGER PRIMARY KEY,
+    router_id TEXT NOT NULL, agent_id INTEGER NOT NULL, issued_at INTEGER NOT NULL,
+    epoch TEXT NOT NULL, state TEXT NOT NULL)`);
   const db = {
     run(sql, params) { return { rowsAffected: sqlite.prepare(sql).run(params).changes }; },
     all(sql) { return sqlite.prepare(sql).all(); }
@@ -153,6 +157,35 @@ test("configuration binds each alias, router ID and peer once", () => {
   assert.throws(() => validatePairings([home, { ...remote, agentBotId: 103 }], 101, 102));
   assert.throws(() => validatePairings([home, { ...remote, routerId: home.routerId }], 101, 102));
   assert.throws(() => validatePairings([{ ...home, alias: "bad.example" }], 101, 102));
+});
+
+test("a refresh claim is single-use per pair and the result matches the exact request", async t => {
+  const { db, fleet } = fixture(t);
+  await fleet.receive(message(home, { refreshEpoch: epoch }), now);
+  await fleet.receive(message(remote), now);
+  const ready = await fleet.list(now);
+  const outbound = [];
+  const api = { async sendMessage(payload) {
+    outbound.push(payload);
+    return { chat: { id: payload.chat_id, type: "private" } };
+  } };
+  const request = id => requestRefresh(db, api, [home, remote], ready, id, now);
+  assert.deepEqual(await request(remote.routerId), { state: "unavailable" });
+  const results = await Promise.all([request(home.routerId), request(home.routerId)]);
+  assert.deepEqual(results.map(value => value.state).sort(), ["busy", "requested"]);
+  assert.equal(outbound.length, 1);
+  assert.equal(outbound[0].chat_id, home.agentBotId);
+  assert.equal(outbound[0].text, "xkeen-subscriptions-v1:" + JSON.stringify({ routerId: home.routerId, issuedAt: now, epoch }));
+  const refresh = { issuedAt: now - 1, state: "completed", total: 3, changed: 1, unchanged: 1, deferred: 0, review: 1, failed: 0 };
+  await fleet.receive(message(home, { refreshEpoch: epoch, refresh }, now + 61, 43), now + 61);
+  assert.equal((await fleet.list(now + 61))[0].refresh.state, "requested");
+  await fleet.receive(message(home, { refreshEpoch: epoch, refresh: { ...refresh, issuedAt: now, changed: 32 } }, now + 92, 44), now + 92);
+  assert.equal((await fleet.list(now + 92))[0].observedAt, now + 61);
+  await fleet.receive(message(home, { refreshEpoch: epoch, refresh: { ...refresh, issuedAt: now } }, now + 123, 45), now + 123);
+  assert.deepEqual((await fleet.list(now + 123))[0].refresh, { ...refresh, issuedAt: now });
+  assert.equal((await fleet.list(now + 123))[1].refresh, undefined);
+  await fleet.receive(message(home, { refreshEpoch: "b".repeat(32) }, now + 184, 46), now + 184);
+  assert.equal((await fleet.list(now + 184))[0].refresh.state, "unknown");
 });
 
 test("start is single-use per pair and only its matching agent result is shown", async t => {

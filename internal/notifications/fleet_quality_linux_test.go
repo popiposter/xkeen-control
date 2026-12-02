@@ -17,6 +17,73 @@ import (
 
 const fixtureQualityEpoch = "0123456789abcdef0123456789abcdef"
 
+func TestFleetRefreshPersistsSeparatelyAndDoesNotReplaceRunningGeneration(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	authorityPath, receiptPath := filepath.Join(dir, "fleet.json"), filepath.Join(dir, "refresh.json")
+	pair := fleetAuthority{SchemaVersion: 1, Enabled: true, BotToken: "103:abcdefghijklmnopqrstuvwxyz", OperatorBotID: 102,
+		RouterID: "home-fixture", AllowRefresh: true}
+	data, _ := json.Marshal(pair)
+	if err := os.WriteFile(authorityPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pair, ok := readFleetAuthority(authorityPath)
+	if !ok {
+		t.Fatal("refresh opt-in unavailable")
+	}
+	now := time.Now().Unix()
+	wire := fmt.Sprintf(`{"update_id":10,"message":{"date":%d,"text":"xkeen-subscriptions-v1:{\"routerId\":\"home-fixture\",\"issuedAt\":%d,\"epoch\":\"%s\"}","from":{"id":102,"is_bot":true},"chat":{"id":102,"type":"private"}}}`, now, now, fixtureQualityEpoch)
+	var update botUpdate
+	if err := json.Unmarshal([]byte(wire), &update); err != nil {
+		t.Fatal(err)
+	}
+	request, ok := parseFleetRequest(update, pair, now, fleetRefreshPrefix)
+	if !ok {
+		t.Fatal("refresh request rejected")
+	}
+	if _, ok := parseFleetQualityRequest(update, pair, now); ok {
+		t.Fatal("refresh request confused with quality")
+	}
+	starts := 0
+	var allowed func() bool
+	hooks := FleetRefreshHooks{
+		Start: func(_ context.Context, authorize func() bool) (uint64, error) {
+			starts++
+			allowed = authorize
+			receipt, ok := readFleetQualityReceipt(receiptPath)
+			if !ok || receipt.IssuedAt != request.IssuedAt {
+				t.Fatal("refresh dispatched before durable receipt")
+			}
+			return 37, nil
+		},
+		Read: func(uint64) FleetRefresh { return FleetRefresh{State: "running", Total: 1} },
+	}
+	r := fleetReviewer{epoch: fixtureQualityEpoch}
+	r.admitRefresh(t.Context(), authorityPath, receiptPath, pair, request, hooks)
+	result := r.refreshSnapshot(pair, hooks)
+	if starts != 1 || allowed == nil || !allowed() || result == nil || result.IssuedAt != now || result.State != "running" {
+		t.Fatalf("unexpected admitted refresh: %+v", result)
+	}
+	replayed := fleetReviewer{epoch: fixtureQualityEpoch}
+	replayed.admitRefresh(t.Context(), authorityPath, receiptPath, pair, request, hooks)
+	queued := request
+	queued.IssuedAt += fleetQualityTTL
+	r.admitRefresh(t.Context(), authorityPath, receiptPath, pair, queued, hooks)
+	if starts != 1 || r.refresh.generation != 37 || r.refresh.receipt.IssuedAt != now {
+		t.Fatal("replay or overlap replaced the running refresh")
+	}
+	pair.AllowRefresh = false
+	data, _ = json.Marshal(pair)
+	if err := os.WriteFile(authorityPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if allowed() {
+		t.Fatal("queued work retained authority after revocation")
+	}
+}
+
 func TestFleetQualityPinsRequestAndPersistsBeforeDispatch(t *testing.T) {
 	now := time.Now().Unix()
 	dir := t.TempDir()

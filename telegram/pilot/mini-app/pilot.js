@@ -10,6 +10,11 @@ const qualityResults = document.getElementById("quality-results");
 const recommendation = document.getElementById("quality-recommendation");
 const startQuality = document.getElementById("start-quality");
 const confirmation = document.getElementById("quality-confirm");
+const subscriptionsPanel = document.getElementById("subscriptions");
+const subscriptionsStatus = document.getElementById("subscriptions-status");
+const subscriptionsResult = document.getElementById("subscriptions-result");
+const startSubscriptions = document.getElementById("start-subscriptions");
+const subscriptionsConfirm = document.getElementById("subscriptions-confirm");
 const alertsToggle = document.getElementById("alerts-toggle");
 const alertsPanel = document.getElementById("alerts");
 const alertsEmpty = document.getElementById("alerts-empty");
@@ -20,8 +25,10 @@ const countries = typeof Intl.DisplayNames === "function" ? new Intl.DisplayName
 let currentRequest;
 let routers = [];
 let targetRouter;
+let subscriptionTarget;
 let sending = false;
 let dispatchNotice;
+let subscriptionNotice;
 let dispatchRequest;
 let seenAlerts = loadSeenAlerts();
 
@@ -150,7 +157,8 @@ function showQuality(router) {
   if (qualityPanel.hidden) return;
   const result = router.quality;
   const active = ["requested", "rtt", "speed"].includes(result?.state);
-  startQuality.disabled = sending || refresh.disabled || router.connection !== "online" || !router.xrayRunning || active;
+  startQuality.disabled = sending || refresh.disabled || router.connection !== "online" || !router.xrayRunning ||
+    active || refreshInProgress(router.refresh);
   const labels = {
     requested: "Запрос отправлен. Ожидаем ответ роутера.",
     rtt: `Проверка задержки · ${result?.probed} из ${result?.eligible}`,
@@ -188,6 +196,43 @@ function showQuality(router) {
   });
 }
 
+function refreshInProgress(status) {
+  return ["requested", "queued", "running"].includes(status?.state);
+}
+
+function showSubscriptions(router) {
+  subscriptionsPanel.hidden = !router?.refreshEpoch;
+  subscriptionsResult.replaceChildren();
+  startSubscriptions.disabled = true;
+  if (subscriptionsPanel.hidden) return;
+  const result = router.refresh;
+  startSubscriptions.disabled = sending || refresh.disabled || router.connection !== "online" || !router.xrayRunning ||
+    refreshInProgress(result) || ["requested", "rtt", "speed"].includes(router.quality?.state);
+  const totals = [
+    ["changed", "Обновлены"], ["unchanged", "Без изменений"], ["deferred", "Отложены"],
+    ["review", "Требуют проверки в панели"], ["failed", "Ошибки"]
+  ];
+  const checked = totals.reduce((sum, [key]) => sum + (result?.[key] ?? 0), 0);
+  const states = {
+    requested: "Запрос отправлен. Ожидаем ответ роутера.",
+    queued: "Запрос в очереди роутера.",
+    running: `Проверено ${checked} из ${result?.total}`,
+    completed: result?.total ? `Проверено подписок · ${result.total}` : "Нет включённых подписок.",
+    refused: "Роутер не принял запрос. Проверьте его состояние и обновите статус.",
+    unknown: "Результат не подтверждён. Перед повтором проверьте подписки в панели."
+  };
+  subscriptionsStatus.textContent = subscriptionNotice?.routerId === router.routerId
+    ? subscriptionNotice.message : (states[result?.state] ?? "Проверка включённых подписок по запросу.");
+  if (result?.state === "completed" && result.total > 0) {
+    for (const [key, label] of totals) {
+      const item = nodeElement("li", "subscription-count");
+      if (result[key] && (key === "review" || key === "failed")) item.dataset.attention = "true";
+      item.append(nodeElement("span", "", label), nodeElement("strong", "", result[key]));
+      subscriptionsResult.append(item);
+    }
+  }
+}
+
 function requestSpeedTest(routerId) {
   sending = true;
   dispatchNotice = { routerId, message: "Передаём запрос роутеру…" };
@@ -209,6 +254,34 @@ function requestSpeedTest(routerId) {
     }
     if (result?.state !== "requested") {
       notice(result?.state === "busy" ? "Роутер уже проверяется или запрос ещё обрабатывается." : "Запуск недоступен.");
+      return;
+    }
+    notice("Запрос передан. Ожидаем ответ роутера.");
+    load();
+  });
+}
+
+function requestSubscriptionRefresh(routerId) {
+  sending = true;
+  subscriptionNotice = { routerId, message: "Передаём запрос роутеру…" };
+  showRouter();
+  const notice = message => {
+    dispatchRequest = undefined;
+    sending = false;
+    subscriptionNotice = { routerId, message };
+    showRouter();
+  };
+  const timeout = setTimeout(() => notice("Telegram не подтвердил запрос. Сверьте статус перед повтором."), 8_000);
+  dispatchRequest = timeout;
+  webApp.Serverless.call("startRefresh", { routerId }, (error, result) => {
+    if (dispatchRequest !== timeout) return;
+    clearTimeout(timeout);
+    if (error || result?.state === "unknown") {
+      notice("Запуск не подтверждён. Сверьте статус перед повтором.");
+      return;
+    }
+    if (result?.state !== "requested") {
+      notice(result?.state === "busy" ? "Роутер уже выполняет операцию." : "Обновление подписок недоступно.");
       return;
     }
     notice("Запрос передан. Ожидаем ответ роутера.");
@@ -249,6 +322,7 @@ function showRouter() {
   if (observed && router.connection !== "online") summary.textContent += " · последние известные данные";
   showPool(members, router?.selected);
   showQuality(router);
+  showSubscriptions(router);
 }
 
 function showFleet(results) {
@@ -285,9 +359,13 @@ function hideFleet() {
 function load() {
   refresh.disabled = true;
   startQuality.disabled = true;
+  startSubscriptions.disabled = true;
   time.hidden = true;
   status.textContent = "Загружаем результат…";
-  if (!sending) dispatchNotice = undefined;
+  if (!sending) {
+    dispatchNotice = undefined;
+    subscriptionNotice = undefined;
+  }
   const timeout = setTimeout(() => {
     hideFleet();
     status.textContent = "Telegram не вернул статус вовремя.";
@@ -343,6 +421,18 @@ if (!webApp?.initData || typeof webApp.Serverless?.call !== "function") {
   confirmation.addEventListener("close", () => {
     if (confirmation.returnValue === "start" && targetRouter && !sending) requestSpeedTest(targetRouter);
     targetRouter = undefined;
+  });
+  startSubscriptions.addEventListener("click", () => {
+    const router = routers.find(router => router.routerId === document.getElementById("router").value);
+    if (!router || startSubscriptions.disabled) return;
+    subscriptionTarget = router.routerId;
+    document.getElementById("subscriptions-confirm-title").textContent = `Обновить подписки на «${router.alias}»?`;
+    subscriptionsConfirm.returnValue = "";
+    subscriptionsConfirm.showModal();
+  });
+  subscriptionsConfirm.addEventListener("close", () => {
+    if (subscriptionsConfirm.returnValue === "start" && subscriptionTarget && !sending) requestSubscriptionRefresh(subscriptionTarget);
+    subscriptionTarget = undefined;
   });
   refresh.addEventListener("click", load);
   alertsToggle.addEventListener("click", () => {

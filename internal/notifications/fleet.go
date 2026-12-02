@@ -26,6 +26,7 @@ type fleetAuthority struct {
 	RouterID      string `json:"routerId"`
 	AllowQuality  bool   `json:"allowQualityTest,omitempty"`
 	AllowAlerts   bool   `json:"allowAlerts,omitempty"`
+	AllowRefresh  bool   `json:"allowSubscriptionRefresh,omitempty"`
 	modifiedAt    int64
 }
 
@@ -49,6 +50,9 @@ func readFleetAuthority(path string) (fleetAuthority, bool) {
 	}
 	if _, ok := object["allowAlerts"]; ok {
 		fields = append(fields, "allowAlerts")
+	}
+	if _, ok := object["allowSubscriptionRefresh"]; ok {
+		fields = append(fields, "allowSubscriptionRefresh")
 	}
 	if _, err := DecodeObject(data, fields...); err != nil {
 		return value, false
@@ -96,17 +100,19 @@ type fleetSnapshot struct {
 	QualityEnabled bool          `json:"qualityEnabled,omitempty"`
 	QualityEpoch   string        `json:"qualityEpoch,omitempty"`
 	Quality        *FleetQuality `json:"quality,omitempty"`
+	RefreshEpoch   string        `json:"refreshEpoch,omitempty"`
+	Refresh        *FleetRefresh `json:"refresh,omitempty"`
 }
 
 // RunFleet publishes an opt-in snapshot at most once per minute. Only a
 // separately enabled quality capability polls for a typed diagnostic request.
-func RunFleet(ctx context.Context, route func(context.Context) bool, observe func(context.Context) FleetObservation, quality FleetQualityHooks, alerts *Service) {
+func RunFleet(ctx context.Context, route func(context.Context) bool, observe func(context.Context) FleetObservation, quality FleetQualityHooks, refresh FleetRefreshHooks, alerts *Service) {
 	t := newTelegram()
 	t.route = route
-	runFleet(ctx, FleetAuthorityPath, t, observe, quality, alerts)
+	runFleet(ctx, FleetAuthorityPath, t, observe, quality, refresh, alerts)
 }
 
-func runFleet(ctx context.Context, path string, t *telegram, observe func(context.Context) FleetObservation, quality FleetQualityHooks, alerts *Service) {
+func runFleet(ctx context.Context, path string, t *telegram, observe func(context.Context) FleetObservation, quality FleetQualityHooks, refresh FleetRefreshHooks, alerts *Service) {
 	value, ok := readFleetAuthority(path)
 	if !ok {
 		return
@@ -127,11 +133,15 @@ func runFleet(ctx context.Context, path string, t *telegram, observe func(contex
 		if !ok || ctx.Err() != nil {
 			return
 		}
-		qualityEpoch, review := reviewer.poll(ctx, path, value, t, quality)
+		qualityEpoch, review := reviewer.pollActions(ctx, path, value, t, quality, refresh)
 		readCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 		snapshot := fleetSnapshot{RouterID: value.RouterID, ObservedAt: time.Now().Unix(), FleetObservation: observe(readCtx),
 			QualityEnabled: qualityEpoch != "", QualityEpoch: qualityEpoch, Quality: review}
 		snapshot.Alerts = alerts.fleetAlerts(value)
+		if reviewer.refreshReady && reviewer.epoch != "" {
+			snapshot.RefreshEpoch = reviewer.epoch
+			snapshot.Refresh = reviewer.refreshSnapshot(value, refresh)
+		}
 		cancel()
 		retry := t.sendFleet(ctx, value, snapshot)
 		next := time.Minute + jitter

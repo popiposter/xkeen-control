@@ -423,6 +423,23 @@ func main() {
 			Read: func(generation uint64) notifications.FleetQuality {
 				return telegramFleetQuality(qualityService.ReadTracked(generation), generation, nodeManager.ReportIdentities)
 			},
+		}, notifications.FleetRefreshHooks{
+			Start: func(ctx context.Context, authorize func() bool) (uint64, error) {
+				return subscriptionRefresher.StartTrackedRefresh(ctx, authorize, func(ctx context.Context) ([]string, []string, string) {
+					native := xrayReader.Snapshot(ctx)
+					if !native.RoutingReachable || native.Balancer.Override != "" {
+						return nil, nil, "unavailable"
+					}
+					return qualityService.ObservePoolWithSelectors(ctx)
+				})
+			},
+			Read: func(generation uint64) notifications.FleetRefresh {
+				status := subscriptionRefresher.ReadTrackedRefresh(generation)
+				return notifications.FleetRefresh{
+					State: status.State, Total: status.Total, Changed: status.Changed, Unchanged: status.Unchanged,
+					Deferred: status.Deferred, Review: status.Review, Failed: status.Failed,
+				}
+			},
 		}, notificationService)
 		go notificationService.RunControl(runtimeContext, func(ctx context.Context, command notifications.Command) notifications.ControlResult {
 			if command == notifications.RefreshSubscriptions {

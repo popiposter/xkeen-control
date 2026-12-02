@@ -45,6 +45,7 @@ const (
 	autoRefreshCandidate  = "candidate-invalid"
 	autoRefreshActivation = "activation-failed"
 	autoRefreshRegistry   = "registry-unavailable"
+	autoRefreshPoolReview = "active-pool-review"
 )
 
 // AutoRefreshStatus is the bounded, RAM-only subscription status exposed by
@@ -112,14 +113,17 @@ type SubscriptionRefresher struct {
 	manager *Manager
 	now     func() time.Time
 
-	mu          sync.Mutex
-	entries     map[string]*subscriptionRefreshEntry
-	rescanAt    time.Time
-	initialized bool
-	started     bool
-	stop        context.CancelFunc
-	wait        sync.WaitGroup
-	requested   chan struct{}
+	mu                sync.Mutex
+	entries           map[string]*subscriptionRefreshEntry
+	rescanAt          time.Time
+	initialized       bool
+	started           bool
+	stop              context.CancelFunc
+	wait              sync.WaitGroup
+	requested         chan struct{}
+	tracked           chan trackedRefreshRequest
+	trackedGeneration uint64
+	trackedStatus     TrackedRefreshStatus
 	// window, when set, hands automatic refreshes to the nightly maintenance
 	// window: the loop never fetches by itself, nextRunAt shows the next
 	// window, and RefreshAllNow runs every enabled subscription once.
@@ -137,7 +141,7 @@ func newSubscriptionRefresher(manager *Manager, now func() time.Time) *Subscript
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &SubscriptionRefresher{manager: manager, now: now, entries: make(map[string]*subscriptionRefreshEntry), requested: make(chan struct{}, 1), runAll: make(chan chan struct{})}
+	return &SubscriptionRefresher{manager: manager, now: now, entries: make(map[string]*subscriptionRefreshEntry), requested: make(chan struct{}, 1), tracked: make(chan trackedRefreshRequest, 1), runAll: make(chan chan struct{})}
 }
 
 // SetMaintenanceWindow hands automatic refreshes to the nightly maintenance
@@ -325,6 +329,11 @@ func (r *SubscriptionRefresher) Stop() {
 	r.wait.Wait()
 	r.mu.Lock()
 	r.started = false
+	r.trackedStatus = TrackedRefreshStatus{State: "unknown"}
+	select {
+	case <-r.tracked:
+	default:
+	}
 	r.mu.Unlock()
 }
 
@@ -352,6 +361,8 @@ func (r *SubscriptionRefresher) loop(ctx context.Context) {
 		select {
 		case <-r.requested:
 			r.request(ctx)
+		case request := <-r.tracked:
+			r.runTrackedRefresh(ctx, request)
 		case done := <-r.runAll:
 			r.refreshAll(ctx)
 			close(done)
@@ -398,6 +409,9 @@ func (r *SubscriptionRefresher) loop(ctx context.Context) {
 		case <-r.requested:
 			timer.Stop()
 			r.request(ctx)
+		case request := <-r.tracked:
+			timer.Stop()
+			r.runTrackedRefresh(ctx, request)
 		case done := <-r.runAll:
 			timer.Stop()
 			r.refreshAll(ctx)
@@ -549,8 +563,12 @@ func (r *SubscriptionRefresher) nextWakeLocked(now time.Time) time.Time {
 }
 
 func (r *SubscriptionRefresher) runAttempt(ctx context.Context, id string) {
+	_, _ = r.runGuardedAttempt(ctx, id, nil)
+}
+
+func (r *SubscriptionRefresher) runGuardedAttempt(ctx context.Context, id string, guard func(context.Context, Registry, Registry) error) (automaticRefreshResult, error) {
 	if r == nil {
-		return
+		return automaticRefreshResult{}, automaticError(autoRefreshRegistry, false, false)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -560,7 +578,7 @@ func (r *SubscriptionRefresher) runAttempt(ctx context.Context, id string) {
 	entry, exists := r.entries[id]
 	if !exists || entry.status.state == autoRefreshDisabled {
 		r.mu.Unlock()
-		return
+		return automaticRefreshResult{}, automaticError(autoRefreshDisabled, false, true)
 	}
 	entry.status.state = autoRefreshRunning
 	entry.status.lastAttemptAt = started
@@ -568,12 +586,13 @@ func (r *SubscriptionRefresher) runAttempt(ctx context.Context, id string) {
 	entry.nextRunAt = time.Time{}
 	r.mu.Unlock()
 
-	result, err := r.manager.refreshSavedSubscription(ctx, id)
+	result, err := r.manager.refreshSavedSubscriptionGuarded(ctx, id, guard)
 	if ctx.Err() != nil {
 		r.finishCanceled(id, r.clock())
-		return
+		return result, ctx.Err()
 	}
 	r.finish(id, r.clock(), result, err)
+	return result, err
 }
 
 func (r *SubscriptionRefresher) finishCanceled(id string, now time.Time) {
@@ -607,7 +626,11 @@ func (r *SubscriptionRefresher) finish(id string, now time.Time, result automati
 	}
 	var automaticErr *automaticRefreshError
 	if !errors.As(err, &automaticErr) {
-		automaticErr = &automaticRefreshError{code: autoRefreshRegistry}
+		code := autoRefreshRegistry
+		if errors.Is(err, errRefreshPoolReview) {
+			code = autoRefreshPoolReview
+		}
+		automaticErr = &automaticRefreshError{code: code}
 	}
 	if automaticErr.disabled {
 		entry.retry = 0
@@ -643,6 +666,10 @@ func normalizeAutoRefreshTime(value time.Time) time.Time {
 }
 
 func (m *Manager) refreshSavedSubscription(ctx context.Context, subscriptionID string) (result automaticRefreshResult, resultErr error) {
+	return m.refreshSavedSubscriptionGuarded(ctx, subscriptionID, nil)
+}
+
+func (m *Manager) refreshSavedSubscriptionGuarded(ctx context.Context, subscriptionID string, guard func(context.Context, Registry, Registry) error) (result automaticRefreshResult, resultErr error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -720,6 +747,11 @@ func (m *Manager) refreshSavedSubscription(ctx context.Context, subscriptionID s
 	defer cancelApply()
 	if m.beforeCommit != nil && m.beforeCommit(applyContext) != nil {
 		return automaticRefreshResult{}, automaticError(autoRefreshRuntime, true, false)
+	}
+	if guard != nil {
+		if err := guard(applyContext, current, candidate); err != nil {
+			return automaticRefreshResult{}, err
+		}
 	}
 	if err := m.tx.Apply(applyContext, candidate); err != nil {
 		if errors.Is(err, ErrNodeRecoveryRequired) || errors.Is(err, ErrRollbackFailed) {
