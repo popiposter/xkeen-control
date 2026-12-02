@@ -68,6 +68,7 @@ type fleetReviewer struct {
 	refreshReady bool
 	apply        fleetApplyRun
 	applyReady   bool
+	editor       *fleetSubscriptionEditor
 }
 
 func parseFleetQualityRequest(update botUpdate, value fleetAuthority, now int64) (fleetQualityRequest, bool) {
@@ -81,11 +82,7 @@ func parseFleetRequest(update botUpdate, value fleetAuthority, now int64, prefix
 	if prefix == fleetApplyPrefix {
 		limit = 176
 	}
-	if update.ID <= 0 || update.ID >= 1<<63-1 || msg == nil || !msg.From.Bot ||
-		msg.From.ID != value.OperatorBotID || msg.Chat.ID != value.OperatorBotID || msg.Chat.Type != "private" ||
-		len(msg.Forward) != 0 || len(msg.SenderChat) != 0 || len(msg.ViaBot) != 0 || msg.EditDate != 0 ||
-		msg.Date < now-fleetQualityTTL || msg.Date > now+5 ||
-		len(msg.Text) > limit || !strings.HasPrefix(msg.Text, prefix) {
+	if !pairedFleetMessage(update, value, now, fleetQualityTTL, limit, prefix) {
 		return request, false
 	}
 	body := []byte(strings.TrimPrefix(msg.Text, prefix))
@@ -102,6 +99,14 @@ func parseFleetRequest(update botUpdate, value fleetAuthority, now int64, prefix
 		return fleetQualityRequest{}, false
 	}
 	return request, true
+}
+
+func pairedFleetMessage(update botUpdate, value fleetAuthority, now, ttl int64, limit int, prefix string) bool {
+	msg := update.Message
+	return update.ID > 0 && update.ID < 1<<63-1 && msg != nil && msg.From.Bot &&
+		msg.From.ID == value.OperatorBotID && msg.Chat.ID == value.OperatorBotID && msg.Chat.Type == "private" &&
+		len(msg.Forward) == 0 && len(msg.SenderChat) == 0 && len(msg.ViaBot) == 0 && msg.EditDate == 0 &&
+		msg.Date >= now-ttl && msg.Date <= now+5 && len(msg.Text) <= limit && strings.HasPrefix(msg.Text, prefix)
 }
 
 func readFleetQualityReceipt(path string) (fleetQualityReceipt, bool) {
@@ -130,13 +135,16 @@ func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fl
 func (r *fleetReviewer) pollActions(ctx context.Context, authorityPath string, value fleetAuthority, transport *telegram, hooks FleetQualityHooks, refresh FleetRefreshHooks) (string, *FleetQuality) {
 	qualityOn := value.AllowQuality && hooks.Start != nil && hooks.Read != nil
 	refreshOn := value.AllowRefresh && refresh.Start != nil && refresh.Read != nil
-	if !qualityOn && !refreshOn {
+	editOn := value.AllowEdit && value.EditorUserID > 0 && value.EditorUserID < 1<<52 && refresh.Edit.ready()
+	if !qualityOn && !refreshOn && !editOn {
+		r.closeSubscriptionEditor()
 		*r = fleetReviewer{}
 		return "", nil
 	}
 	// The separate agent must not compete with the installed command receiver.
 	legacy, state := readAuthority(filepath.Join(filepath.Dir(authorityPath), "notifications.json"))
 	if state == "unavailable" || legacy.BotToken == value.BotToken {
+		r.closeSubscriptionEditor()
 		*r = fleetReviewer{}
 		return "", nil
 	}
@@ -149,13 +157,16 @@ func (r *fleetReviewer) pollActions(ctx context.Context, authorityPath string, v
 	qualityOn = qualityOn && qualityReceiptOK
 	refreshOn = refreshOn && refreshReceiptOK
 	applyOn := qualityOn && value.AllowApply && applyReceiptOK && hooks.PreviewApply != nil && hooks.StartApply != nil && hooks.ReadApply != nil
-	if !qualityOn && !refreshOn {
+	if !qualityOn && !refreshOn && !editOn {
+		r.closeSubscriptionEditor()
 		*r = fleetReviewer{}
 		return "", nil
 	}
 	if r.pair != value || r.receipt != receipt || r.refresh.receipt != refreshReceipt || r.apply.receipt != applyReceipt {
+		r.closeSubscriptionEditor()
 		*r = fleetReviewer{pair: value, receipt: receipt, refresh: fleetRefreshRun{receipt: refreshReceipt}, apply: fleetApplyRun{receipt: applyReceipt}}
 	}
+	r.configureSubscriptionEditor(authorityPath, value, refresh.Edit, editOn)
 	r.refreshReady = refreshOn
 	r.applyReady = applyOn
 	if r.epoch == "" {
@@ -193,6 +204,9 @@ func (r *fleetReviewer) pollActions(ctx context.Context, authorityPath string, v
 				continue
 			}
 			now := time.Now().Unix()
+			if r.editor != nil {
+				r.editor.receive(update, value, now)
+			}
 			if candidate, ok := parseFleetQualityRequest(update, value, now); qualityOn && ok && candidate.Epoch == r.epoch &&
 				candidate.IssuedAt > r.receipt.IssuedAt && candidate.IssuedAt > request.IssuedAt {
 				request = candidate
@@ -206,13 +220,14 @@ func (r *fleetReviewer) pollActions(ctx context.Context, authorityPath string, v
 				applyRequest = candidate
 			}
 		}
-		if applyRequest.IssuedAt != 0 && !r.refreshBusy(refresh) {
+		editorBusy := r.editor != nil && r.editor.getResult().State == "accepted"
+		if !editorBusy && applyRequest.IssuedAt != 0 && !r.refreshBusy(refresh) {
 			r.admitApply(ctx, authorityPath, applyPath, value, applyRequest, hooks)
 		}
-		if request.IssuedAt != 0 && !r.refreshBusy(refresh) && !r.applyBusy(hooks) {
+		if !editorBusy && request.IssuedAt != 0 && !r.refreshBusy(refresh) && !r.applyBusy(hooks) {
 			r.admit(ctx, authorityPath, path, value, request, hooks)
 		}
-		if refreshRequest.IssuedAt != 0 && !r.applyBusy(hooks) {
+		if !editorBusy && refreshRequest.IssuedAt != 0 && !r.applyBusy(hooks) {
 			qualityBusy := false
 			if r.generation != 0 && hooks.Read != nil {
 				state := hooks.Read(r.generation).State
@@ -221,6 +236,14 @@ func (r *fleetReviewer) pollActions(ctx context.Context, authorityPath string, v
 			if !qualityBusy {
 				r.admitRefresh(ctx, authorityPath, refreshPath, value, refreshRequest, refresh)
 			}
+		}
+		if r.editor != nil {
+			qualityBusy := false
+			if r.generation != 0 && hooks.Read != nil {
+				state := hooks.Read(r.generation).State
+				qualityBusy = state == "rtt" || state == "speed"
+			}
+			r.editor.dispatch(ctx, refresh.Edit, !qualityBusy && !r.refreshBusy(refresh) && !r.applyBusy(hooks))
 		}
 	}
 	if !qualityOn {

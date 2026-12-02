@@ -69,6 +69,16 @@ stays equivalent. Changes to Xray configuration require review and application
 in the panel. The remote action leaves the automatic subscription schedule
 unchanged. See the [pilot deployment and rollback guide](../telegram/pilot/README.md#обновление-подписок).
 
+## Mini App subscription editor
+
+The private fleet Mini App can add or edit subscriptions, including an optional
+fallback, without opening the panel. This separately opted-in operation uses an
+independently enrolled router public key and carries only ciphertext across
+Telegram. The panel engine uses its usual fetcher, preview, confirmation and
+transaction. Existing source URLs are never returned. A change to generated
+outbounds can restart Xray after explicit confirmation. Read
+[editor setup and rollback](../telegram/pilot/README.md#добавление-и-редактирование-в-mini-app).
+
 ## Mini App pool apply
 
 The private fleet Mini App can preview and apply the latest eligible tracked

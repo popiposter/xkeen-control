@@ -726,6 +726,10 @@ func buildSubscriptionCandidate(before Registry, target Subscription, parsed []P
 }
 
 func (m *Manager) Apply(ctx context.Context, binding, token string, acceptMissing bool) (result ApplyResult, resultErr error) {
+	return m.applyPreview(ctx, binding, token, acceptMissing, nil)
+}
+
+func (m *Manager) applyPreview(ctx context.Context, binding, token string, acceptMissing bool, checkCandidate func(Registry, bool) error) (result ApplyResult, resultErr error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -792,13 +796,13 @@ func (m *Manager) Apply(ctx context.Context, binding, token string, acceptMissin
 	}
 	delete(m.previews, token)
 	m.mu.Unlock()
-	if entry.Noop {
+	if entry.Noop && checkCandidate == nil {
 		return ApplyResult{Operation: entry.Operation, Nodes: entry.Registry.PublicNodes(), Changes: entry.Changes}, nil
 	}
 	if m.beforeCommit != nil && m.beforeCommit(applyContext) != nil {
 		return ApplyResult{}, ErrOperationUnavailable
 	}
-	if err := m.tx.Apply(applyContext, entry.Registry); err != nil {
+	if err := m.tx.apply(applyContext, entry.Registry, checkCandidate); err != nil {
 		if errors.Is(err, ErrNodeRecoveryRequired) || errors.Is(err, ErrRollbackFailed) {
 			m.authority.Block()
 		}
