@@ -27,6 +27,7 @@ const (
 	subscriptionEditorKeyFile    = "telegram-fleet-editor-key.pem"
 	subscriptionEditorReceipt    = "telegram-fleet-editor.json"
 	subscriptionEditorTTL        = 180
+	subscriptionEditorClockSkew  = 5
 	subscriptionEditorChunk      = 3400
 )
 
@@ -210,8 +211,8 @@ func parseSubscriptionEditMessage(update botUpdate, pair fleetAuthority, now int
 	if json.Unmarshal(body, &message) != nil || message.RouterID != pair.RouterID ||
 		!fleetQualityEpoch.MatchString(message.RequestID) || !fleetQualityEpoch.MatchString(message.Epoch) ||
 		message.Sequence < 1 || message.Sequence >= 1<<53 ||
-		message.IssuedAt <= now-subscriptionEditorTTL || message.IssuedAt > now+5 ||
-		message.IssuedAt > update.Message.Date+5 || message.ExpiresAt <= now || message.ExpiresAt > message.IssuedAt+subscriptionEditorTTL {
+		message.IssuedAt <= now-subscriptionEditorTTL || message.IssuedAt > now+subscriptionEditorClockSkew ||
+		message.IssuedAt > update.Message.Date+subscriptionEditorClockSkew || message.ExpiresAt <= now {
 		return message, false
 	}
 	fields := []string{"routerId", "action", "requestId", "epoch", "expiresAt", "issuedAt", "sequence"}
@@ -219,14 +220,18 @@ func parseSubscriptionEditMessage(update botUpdate, pair fleetAuthority, now int
 	case "preview":
 		fields = append(fields, "part", "parts", "payload")
 		length := len(message.Payload)
-		if message.Part < 1 || message.Part > message.Parts || message.Parts > 2 ||
+		if message.ExpiresAt > message.IssuedAt+subscriptionEditorTTL ||
+			message.Part < 1 || message.Part > message.Parts || message.Parts > 2 ||
 			length > subscriptionEditorChunk || !subscriptionCiphertext.MatchString(message.Payload) ||
 			(message.Parts == 2 && message.Part == 1 && length != subscriptionEditorChunk) {
 			return message, false
 		}
 	case "confirm":
 		fields = append(fields, "ref", "acceptMissing")
-		if !fleetQualityEpoch.MatchString(message.Ref) {
+		// The router's preview deadline can be ahead of the relay's clock.
+		// receive still requires the exact local deadline without any extension.
+		if !fleetQualityEpoch.MatchString(message.Ref) ||
+			message.ExpiresAt > message.IssuedAt+subscriptionEditorTTL+subscriptionEditorClockSkew {
 			return message, false
 		}
 	default:

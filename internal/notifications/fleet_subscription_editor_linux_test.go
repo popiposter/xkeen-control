@@ -24,6 +24,61 @@ import (
 	"github.com/popiposter/xkeen-control/internal/nodes"
 )
 
+func TestSubscriptionEditorConfirmClockSkewPreservesExactRouterDeadline(t *testing.T) {
+	const now = int64(1800000000)
+	pair := fleetAuthority{RouterID: "router-fixture", OperatorBotID: 102}
+	request, epoch, ref := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
+	cases := []struct {
+		name, action string
+		deadline     int64
+		want         bool
+	}{
+		{"confirm five seconds ahead", "confirm", now + subscriptionEditorTTL + 5, true},
+		{"confirm more than five seconds ahead", "confirm", now + subscriptionEditorTTL + 6, false},
+		{"confirm exact expired deadline", "confirm", now, false},
+		{"draft at exact bound", "preview", now + subscriptionEditorTTL, true},
+		{"draft cannot extend its deadline", "preview", now + subscriptionEditorTTL + 1, false},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			fields := map[string]any{
+				"routerId": pair.RouterID, "requestId": request, "epoch": epoch, "sequence": 1,
+				"issuedAt": now, "expiresAt": test.deadline, "action": test.action,
+			}
+			if test.action == "confirm" {
+				fields["ref"], fields["acceptMissing"] = ref, false
+			} else {
+				fields["part"], fields["parts"], fields["payload"] = 1, 1, "fragment"
+			}
+			body, _ := json.Marshal(fields)
+			wire, _ := json.Marshal(map[string]any{"update_id": 1, "message": map[string]any{
+				"date": now, "text": subscriptionEditPrefix + string(body), "from": map[string]any{"id": 102, "is_bot": true},
+				"chat": map[string]any{"id": 102, "type": "private"},
+			}})
+			var update botUpdate
+			if err := json.Unmarshal(wire, &update); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := parseSubscriptionEditMessage(update, pair, now); ok != test.want {
+				t.Fatalf("admission=%t, want %t", ok, test.want)
+			}
+			if test.action == "confirm" && test.want {
+				editor := fleetSubscriptionEditor{epoch: epoch, latestRequestID: request, latestSequence: 1,
+					ref: ref, expiresAt: test.deadline - 1, result: subscriptionEditOp{request, "preview"}}
+				editor.receive(update, pair, now)
+				if editor.confirm != nil {
+					t.Fatal("wire allowance extended the actual local preview deadline")
+				}
+				editor.expiresAt = test.deadline
+				editor.receive(update, pair, now)
+				if editor.confirm == nil {
+					t.Fatal("exact local preview was refused within the wire allowance")
+				}
+			}
+		})
+	}
+}
+
 func TestSubscriptionEditorCombinesPinnedFragmentsAndClaimsConfirmationBeforeApply(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -53,6 +108,7 @@ func TestSubscriptionEditorCombinesPinnedFragmentsAndClaimsConfirmationBeforeApp
 		t.Fatal(err)
 	}
 	now := time.Now().Unix()
+	var confirmIssuedAt int64
 	expires := now + 150
 	requestID := strings.Repeat("a", 32)
 	source := "https://provider.test/" + strings.Repeat("x", 2026)
@@ -72,7 +128,7 @@ func TestSubscriptionEditorCombinesPinnedFragmentsAndClaimsConfirmationBeforeApp
 		Apply: func(_ context.Context, _ string, preview nodes.SubscriptionEditorPreview, acceptMissing bool, authorize func() bool) error {
 			applies.Add(1)
 			receipt, ok := readSubscriptionEditReceipt(filepath.Join(dir, subscriptionEditorReceipt))
-			finished <- ok && receipt.IssuedAt == now && receipt.State == "accepted" && receipt.Sequence == 2 &&
+			finished <- ok && receipt.IssuedAt == confirmIssuedAt && receipt.State == "accepted" && receipt.Sequence == 2 &&
 				receipt.RequestID == requestID && authorize() && acceptMissing && preview.Token == "local-preview-fixture"
 			return nil
 		},
@@ -104,7 +160,11 @@ func TestSubscriptionEditorCombinesPinnedFragmentsAndClaimsConfirmationBeforeApp
 		t.Fatalf("fixture did not produce two fragments: %v", err)
 	}
 	update := func(id int64, sender int64, action string, fields map[string]any) botUpdate {
-		fields["action"], fields["routerId"], fields["epoch"], fields["issuedAt"] = action, pair.RouterID, edit.epoch, now
+		issuedAt := now
+		if action == "confirm" {
+			issuedAt = confirmIssuedAt
+		}
+		fields["action"], fields["routerId"], fields["epoch"], fields["issuedAt"] = action, pair.RouterID, edit.epoch, issuedAt
 		if _, ok := fields["requestId"]; !ok {
 			fields["requestId"] = requestID
 		}
@@ -113,7 +173,7 @@ func TestSubscriptionEditorCombinesPinnedFragmentsAndClaimsConfirmationBeforeApp
 		}
 		message, _ := json.Marshal(fields)
 		raw, _ := json.Marshal(map[string]any{"update_id": id, "message": map[string]any{
-			"date": now, "text": subscriptionEditPrefix + string(message), "from": map[string]any{"id": sender, "is_bot": true},
+			"date": issuedAt, "text": subscriptionEditPrefix + string(message), "from": map[string]any{"id": sender, "is_bot": true},
 			"chat": map[string]any{"id": sender, "type": "private"},
 		}})
 		var decoded botUpdate
@@ -139,13 +199,14 @@ func TestSubscriptionEditorCombinesPinnedFragmentsAndClaimsConfirmationBeforeApp
 		t.Fatal("prepared subscription was not isolated from apply")
 	}
 	confirm := map[string]any{"expiresAt": edit.expiresAt, "ref": edit.ref, "acceptMissing": false}
-	edit.receive(update(5, 102, "confirm", confirm), pair, now)
+	confirmIssuedAt = time.Now().Unix()
+	edit.receive(update(5, 102, "confirm", confirm), pair, confirmIssuedAt)
 	edit.dispatch(t.Context(), hooks, true)
 	if applies.Load() != 0 {
 		t.Fatal("apply did not require missing-member acceptance")
 	}
 	confirm["acceptMissing"] = true
-	edit.receive(update(6, 102, "confirm", confirm), pair, now)
+	edit.receive(update(6, 102, "confirm", confirm), pair, confirmIssuedAt)
 	edit.dispatch(t.Context(), hooks, true)
 	select {
 	case ok := <-finished:
@@ -155,7 +216,7 @@ func TestSubscriptionEditorCombinesPinnedFragmentsAndClaimsConfirmationBeforeApp
 	case <-time.After(4 * time.Second):
 		t.Fatal("confirm was not dispatched")
 	}
-	edit.receive(update(7, 102, "confirm", confirm), pair, now)
+	edit.receive(update(7, 102, "confirm", confirm), pair, confirmIssuedAt)
 	edit.dispatch(t.Context(), hooks, true)
 	if applies.Load() != 1 {
 		t.Fatal("confirmation replay dispatched")

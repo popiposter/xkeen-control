@@ -75,14 +75,27 @@ function status(pair = home) { return { routerId: pair.routerId, action: "status
 test("closed editor input validates the fixed JWE shape and exact typed confirmation", () => {
   assert.equal(validSubscriptionEditorInput(preview({ envelope: envelope(4608) }), now), true);
   assert.equal(validSubscriptionEditorInput(confirmation(), now), true);
+  assert.equal(validSubscriptionEditorInput(confirmation({ expiresAt: now + 185 }), now), true);
   assert.equal(validSubscriptionEditorInput({ ...status(), action: "cancel", requestId }, now), true);
   for (const invalid of [
     preview({ expiresAt: now + 181 }), preview({ expiresAt: now }), preview({ requestId: requestId + "\n" }),
     preview({ envelope: envelope(4609) }), preview({ envelope: envelope().replace(header, "AA") }),
     preview({ envelope: envelope().slice(0, -1) + "B" }), preview({ envelope: "https://synthetic.invalid/" }),
     { ...preview(), url: "https://synthetic.invalid/" }, confirmation({ acceptMissing: 1 }),
+    confirmation({ expiresAt: now + 186 }),
     { ...status(), epoch }, { ...status(), action: "cancel", requestId, epoch }
   ]) assert.equal(validSubscriptionEditorInput(invalid, now), false);
+});
+
+test("the relay preserves the exact deadline from a router clock five seconds ahead", async t => {
+  const { api, sends, store } = fixture(t);
+  await store.receive(message(home, now, 1), now);
+  assert.equal((await store.request(api, preview(), now)).state, "requested");
+  await store.receive(message(home, now + 5, 2, { result: result({ expiresAt: now + 185 }) }), now);
+  assert.equal((await store.request(api, confirmation({ expiresAt: now + 184 }), now)).state, "unavailable");
+  assert.equal((await store.request(api, confirmation({ expiresAt: now + 185 }), now)).state, "requested");
+  assert.equal(sends.length, 2);
+  assert.equal(JSON.parse(sends[1].text.slice(prefix.length)).expiresAt, now + 185);
 });
 
 test("standalone inventory fails closed before migration and for old, foreign or over-budget reports", async t => {
