@@ -3,8 +3,11 @@
 package nodes
 
 import (
+	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -44,6 +47,42 @@ func TestSubscriptionEditorConfirmsTheExactCandidateOnce(t *testing.T) {
 	saved, err := store.Load()
 	if err != nil || len(saved.Subscriptions) != 2 || saved.Subscriptions[1].URL != source || activator.restarts != 1 {
 		t.Fatalf("subscription did not settle once, error=%v restarts=%d", err, activator.restarts)
+	}
+}
+
+type editorProofRuntime struct {
+	id string
+}
+
+func (runtime editorProofRuntime) Snapshot(context.Context) (string, error) { return runtime.id, nil }
+
+func TestSubscriptionEditorIndependentProofNeverRestartsOrAcceptsPendingState(t *testing.T) {
+	registry := refresherRegistry(t, true)
+	manager, _, active := testManager(t, &registry, nil)
+	rendered, err := Render(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(active, rendered, 0600); err != nil {
+		t.Fatal(err)
+	}
+	activator := &batchCountingActivator{}
+	manager.tx.Activator, manager.tx.ConfigDir = activator, filepath.Dir(active)
+	runtime := editorProofRuntime{id: strings.Repeat("a", 64)}
+	proof, err := manager.SubscriptionEditorSettlementProof(t.Context(), runtime)
+	if err != nil || len(proof) != 64 || activator.restarts != 0 {
+		t.Fatalf("read-only proof failed: %v restarts=%d", err, activator.restarts)
+	}
+	other, err := manager.SubscriptionEditorSettlementProof(t.Context(), editorProofRuntime{id: strings.Repeat("b", 64)})
+	if err != nil || other == proof {
+		t.Fatal("proof did not bind the running process")
+	}
+	marker := filepath.Join(manager.tx.PreviousDir, ".pending")
+	if err := atomicWrite(marker, []byte("node-operation-pending\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.SubscriptionEditorSettlementProof(t.Context(), runtime); !errors.Is(err, ErrNodeRecoveryRequired) {
+		t.Fatalf("accepted unresolved native state: %v", err)
 	}
 }
 

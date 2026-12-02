@@ -35,7 +35,7 @@ function fixture(t, migrated = true) {
     observed_at INTEGER NOT NULL, received_at INTEGER NOT NULL, message_id INTEGER NOT NULL,
     epoch TEXT NOT NULL, fingerprint TEXT NOT NULL, inventory TEXT NOT NULL, seen TEXT NOT NULL DEFAULT '[]',
     request_id TEXT, request_expires_at INTEGER, confirm_issued_at INTEGER, phase TEXT, result TEXT
-    ${migrated === "legacy" ? "" : ", sequence INTEGER NOT NULL DEFAULT 0, request_epoch TEXT"})`);
+    ${migrated === "legacy" ? "" : ", sequence INTEGER NOT NULL DEFAULT 0, request_epoch TEXT, request_fingerprint TEXT"})`);
   const db = {
     run(sql, params) {
       const statement = sqlite.prepare(sql);
@@ -106,7 +106,8 @@ test("standalone inventory fails closed before migration and for old, foreign or
       [String(i).padStart(64, "0"), "Ф".repeat(24), false]) }),
     message(home, now, 1, { result: { ...result(), debug: "hidden" } }),
     message(home, now, 1, { recovery: { requestId, epoch, sequence: 0, state: "saved" } }),
-    message(home, now, 1, { recovery: { requestId, epoch, sequence: 1, state: "refused" } })];
+    message(home, now, 1, { recovery: { requestId, epoch, sequence: 1, state: "refused" } }),
+    message(home, now, 1, { receiptChecked: false }), message(home, now, 1, { receiptChecked: 1 })];
   for (const input of bad) await store.receive(input, now);
   assert.equal(db.all("SELECT * FROM fleet_subscription_editor").length, 0);
   await store.receive(message(home, now, 2, inventory), now);
@@ -292,6 +293,95 @@ for (const terminal of ["saved", "failed", "inspection-required"]) {
     }
   });
 }
+
+test("checked same-key evidence settles only after the actual confirmation deadline and skew", async t => {
+  const { api, db, sends, store } = fixture(t);
+  await store.receive(message(home, now, 1), now);
+  assert.equal((await store.request(api, preview(), now)).state, "requested");
+  await store.receive(message(home, now + 1, 2, { result: result() }), now + 1);
+  const lost = { async sendMessage() { throw new Error("fixture nondelivery"); } };
+  assert.equal((await store.request(lost, confirmation(), now + 2)).state, "unknown");
+  const [claim] = db.all("SELECT request_fingerprint, request_expires_at FROM fleet_subscription_editor");
+  assert.equal(claim.request_fingerprint, fingerprint);
+  assert.equal(claim.request_expires_at, confirmation().expiresAt);
+
+  const nextEpoch = "e".repeat(32);
+  const afterRestart = subscriptionEditorStore(db, [home, away], owner);
+  const fresh = time => preview({ requestId: secondId, epoch: nextEpoch, expiresAt: time + 180 });
+  const lastSkewSecond = confirmation().expiresAt + 5;
+  await afterRestart.receive(message(home, lastSkewSecond, 3, { epoch: nextEpoch, receiptChecked: true }), lastSkewSecond);
+  assert.equal((await afterRestart.request(api, status(), lastSkewSecond)).blocked, true);
+  assert.deepEqual(await afterRestart.request(api, fresh(lastSkewSecond), lastSkewSecond), { state: "unavailable" });
+
+  const firstExpiredSecond = lastSkewSecond + 1;
+  await afterRestart.receive(message(home, lastSkewSecond, 4, { epoch: nextEpoch, receiptChecked: true }), firstExpiredSecond);
+  assert.equal((await afterRestart.request(api, status(), firstExpiredSecond)).blocked, true);
+  await afterRestart.receive(message(home, firstExpiredSecond, 5, { epoch: nextEpoch }), firstExpiredSecond);
+  assert.equal((await afterRestart.request(api, status(), firstExpiredSecond)).blocked, true);
+  await afterRestart.receive(message(home, firstExpiredSecond, 6, { epoch: nextEpoch, receiptChecked: true }), firstExpiredSecond);
+  const settled = await afterRestart.request(api, status(), firstExpiredSecond);
+  assert.deepEqual(settled.result, { requestId, state: "not-delivered" });
+  assert.equal(settled.blocked, undefined);
+  assert.equal((await afterRestart.request(api, fresh(firstExpiredSecond), firstExpiredSecond)).state, "requested");
+  assert.deepEqual(sends.map(({ text }) => JSON.parse(text.slice(prefix.length)).action), ["preview", "preview"]);
+});
+
+test("an older checked durable watermark can prove non-delivery", async t => {
+  const { api, store } = fixture(t);
+  await store.receive(message(home, now, 1), now);
+  assert.equal((await store.request(api, preview(), now)).state, "requested");
+  assert.equal((await store.request(api, { ...status(), action: "cancel", requestId }, now)).state, "cancelled");
+  assert.equal((await store.request(api, preview({ requestId: secondId }), now)).state, "requested");
+  await store.receive(message(home, now + 1, 2, { result: result({ requestId: secondId }) }), now + 1);
+  assert.equal((await store.request(api, confirmation({ requestId: secondId }), now + 2)).state, "requested");
+  const late = confirmation().expiresAt + 6;
+  await store.receive(message(home, late, 3, { receiptChecked: true, recovery: { requestId, epoch, sequence: 1, state: "saved" } }), late);
+  assert.deepEqual((await store.request(api, status(), late)).result, { requestId: secondId, state: "not-delivered" });
+});
+
+for (const reason of ["rotated key", "conflicting equal receipt", "conflicting newer receipt", "previously accepted"]) {
+  test(`checked absence cannot settle after ${reason}`, async t => {
+    const { api, store } = fixture(t);
+    await store.receive(message(home, now, 1), now);
+    await store.request(api, preview(), now);
+    await store.receive(message(home, now + 1, 2, { result: result() }), now + 1);
+    await store.request(api, confirmation(), now + 2);
+    const nextEpoch = "e".repeat(32);
+    const afterDeadline = confirmation().expiresAt + 6;
+    let evidence;
+    if (reason === "rotated key") evidence = { fingerprint: "f".repeat(64) };
+    else if (reason === "previously accepted") evidence = { recovery: { requestId, epoch, sequence: 1, state: "accepted" } };
+    else evidence = { recovery: { requestId: secondId, epoch, sequence: reason.includes("newer") ? 2 : 1, state: "saved" } };
+    await store.receive(message(home, afterDeadline, 3, { epoch: nextEpoch, receiptChecked: true, ...evidence }), afterDeadline);
+    await store.receive(message(home, afterDeadline + 1, 4, { epoch: "f".repeat(32), receiptChecked: true }), afterDeadline + 1);
+    const held = await store.request(api, status(), afterDeadline + 1);
+    assert.deepEqual(held.result, { requestId, state: "unknown" });
+    assert.equal(held.blocked, true);
+    assert.deepEqual(await store.request(api, preview({ requestId: secondId, epoch: held.epoch, expiresAt: afterDeadline + 180 }), afterDeadline + 1),
+      { state: "unavailable" });
+  });
+}
+
+test("exact same-epoch local reconciliation supersedes inspection and stale in-memory acceptance", async t => {
+  const { api, sends, store } = fixture(t);
+  await store.receive(message(home, now, 1), now);
+  await store.request(api, preview(), now);
+  await store.receive(message(home, now + 1, 2, { result: result() }), now + 1);
+  await store.request(api, confirmation(), now + 2);
+  const exact = { requestId, epoch, sequence: 1 };
+  const accepted = { requestId, state: "accepted" };
+  await store.receive(message(home, now + 3, 3, { recovery: { ...exact, state: "inspection-required" } }), now + 3);
+  assert.equal((await store.request(api, status(), now + 3)).blocked, true);
+  await store.receive(message(home, now + 4, 4, { result: accepted, recovery: { ...exact, sequence: 2, state: "reconciled" } }), now + 4);
+  assert.deepEqual((await store.request(api, status(), now + 4)).result, { requestId, state: "inspection-required" });
+  await store.receive(message(home, now + 5, 5, { result: accepted, recovery: { ...exact, state: "reconciled" } }), now + 5);
+  await store.receive(message(home, now + 6, 6, { result: accepted }), now + 6);
+  const settled = await store.request(api, status(), now + 6);
+  assert.deepEqual(settled.result, { requestId, state: "reconciled" });
+  assert.equal(settled.blocked, undefined);
+  assert.equal((await store.request(api, preview({ requestId: secondId }), now + 6)).state, "requested");
+  assert.deepEqual(sends.map(({ text }) => JSON.parse(text.slice(prefix.length)).action), ["preview", "confirm", "preview"]);
+});
 
 test("the router preview can extend confirmation time without extending the encrypted draft lifetime", async t => {
   const { api, store } = fixture(t);

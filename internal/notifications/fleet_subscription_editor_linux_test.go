@@ -178,22 +178,96 @@ func TestSubscriptionEditorRecoveryReportsOriginalOperationAcrossEpochs(t *testi
 	}
 	editor := fleetSubscriptionEditor{path: filepath.Join(dir, "fleet.json"), epoch: second,
 		pair: fleetAuthority{RouterID: receipt.RouterID, OperatorBotID: 102, EditorUserID: 456}}
-	got := editor.recoveryReport()
-	if got == nil || *got != (subscriptionEditRecovery{request, first, 22, "accepted"}) {
+	got, checked := editor.recoveryReport()
+	if !checked || got == nil || *got != (subscriptionEditRecovery{request, first, 22, "accepted"}) {
 		t.Fatalf("interrupted operation lost its epoch: %+v", got)
 	}
 	if editor.previousConfirmationSettled() {
 		t.Fatal("restart allowed a replacement for an unresolved save")
 	}
-	if !editor.settleConfirm(receipt, "saved") || editor.settleConfirm(receipt, "failed") {
+	lock, err := lockQualityReceipt(editor.receiptPath() + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !writeSubscriptionEditorOutcome(editor.receiptPath(), receipt, "saved") ||
+		writeSubscriptionEditorOutcome(editor.receiptPath(), receipt, "failed") {
 		t.Fatal("terminal receipt did not settle once")
 	}
-	got = editor.recoveryReport()
-	if got == nil || got.Epoch != first || got.State != "saved" || !editor.previousConfirmationSettled() {
+	lock()
+	got, checked = editor.recoveryReport()
+	if !checked || got == nil || got.Epoch != first || got.State != "saved" || !editor.previousConfirmationSettled() {
 		t.Fatalf("terminal readback was lost: %+v", got)
 	}
 	editor.pair.EditorUserID = 457
-	if got := editor.recoveryReport(); got != nil {
+	if got, checked := editor.recoveryReport(); got != nil || checked {
 		t.Fatal("operation was revealed to a different operator")
+	}
+}
+
+func TestSubscriptionEditorIndependentReconciliationIsOneShotAndProofBound(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "fleet.json")
+	pair := fleetAuthority{SchemaVersion: 1, Enabled: true, RouterID: "router-fixture", EditorUserID: 456,
+		BotToken: "103:abcdefghijklmnopqrstuvwxyz", OperatorBotID: 102, AllowEdit: true}
+	data, _ := json.Marshal(pair)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	e := fleetSubscriptionEditor{path: path, pair: pair}
+	if recovery, checked := e.recoveryReport(); recovery != nil || !checked {
+		t.Fatal("verified absence was not distinguished from an unreadable receipt")
+	}
+	gate, err := lockQualityReceipt(e.receiptPath() + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovery, checked := e.recoveryReport(); recovery != nil || checked {
+		t.Error("claimed a negative proof while the receipt writer still held the gate")
+	}
+	gate()
+	sub := subscriptionEditReceipt{RouterID: pair.RouterID, OperatorBotID: pair.OperatorBotID, OperatorUserID: pair.EditorUserID,
+		Epoch: strings.Repeat("a", 32), RequestID: strings.Repeat("b", 32), Sequence: 9, IssuedAt: time.Now().Unix(),
+		State: "inspection-required"}
+	data, _ = json.Marshal(sub)
+	if err := os.WriteFile(e.receiptPath(), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	native := "independently-checked-generation"
+	verify := func() (string, error) { return native, nil }
+	view, err := InspectSubscriptionEditor(path, verify)
+	if err != nil || view.RequestID != sub.RequestID || view.State != sub.State || len(view.Proof) != 64 {
+		t.Fatalf("bad reconciliation preview: %+v %v", view, err)
+	}
+	native = "changed"
+	if ReconcileSubscriptionEditor(path, sub.RequestID, view.Proof, verify) == nil {
+		t.Fatal("accepted a stale independent proof")
+	}
+	native = "independently-checked-generation"
+	lock, err := lockQualityReceipt(e.receiptPath() + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ReconcileSubscriptionEditor(path, sub.RequestID, view.Proof, verify) == nil {
+		t.Fatal("reconciled a busy receipt")
+	}
+	lock()
+	if err := ReconcileSubscriptionEditor(path, sub.RequestID, view.Proof, verify); err != nil {
+		t.Fatal(err)
+	}
+	if ReconcileSubscriptionEditor(path, sub.RequestID, view.Proof, verify) == nil {
+		t.Fatal("reconciliation was repeated")
+	}
+	if saved, checked := e.recoveryReport(); !checked || saved.State != "reconciled" || saved.Sequence != sub.Sequence ||
+		!e.previousConfirmationSettled() {
+		t.Fatalf("reconciliation did not retain the exact disputed operation: %+v", saved)
+	}
+	if err := os.WriteFile(e.receiptPath(), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if recovery, checked := e.recoveryReport(); recovery != nil || checked {
+		t.Fatal("malformed receipt was reported as verified absence")
 	}
 }

@@ -2,13 +2,15 @@ import { sealSubscriptionDraft } from "./subscription-envelope.js";
 
 const prefix = "xkeen-subscription-pin-v1/";
 const encoder = new TextEncoder();
-const terminal = ["noop", "saved", "failed", "refused", "expired", "inspection-required"];
+const terminal = ["noop", "saved", "failed", "refused", "expired", "inspection-required", "not-delivered", "reconciled"];
 const statuses = {
   noop: "Подписка уже соответствует введённым данным.",
   saved: "Роутер сохранил и проверил подписку.",
   failed: "Роутер не завершил операцию. Проверьте её состояние перед повторной попыткой.",
   refused: "Роутер отклонил запрос. Проверьте связь и начните с нового предпросмотра.",
   expired: "Предпросмотр устарел. Начните новый запрос.",
+  "not-delivered": "Роутер не получил подтверждение. Для сохранения нужен новый предпросмотр.",
+  reconciled: "Состояние роутера проверено. Можно создать новый предпросмотр.",
   "inspection-required": "Роутер не подтвердил состояние. Проверьте его перед повторной попыткой.",
   accepted: "Роутер сохраняет подписку.",
   requested: "Запрос отправлен. Ожидаем ответ роутера.",
@@ -141,7 +143,7 @@ export function createSubscriptionEditor(webApp) {
     if (inspection && !pending) {
       notice("Результат сохранения не подтверждён. Перед новой правкой проверьте роутер по независимому каналу управления.", true);
     } else if (result && terminal.includes(result.state)) {
-      notice(statuses[result.state], !["saved", "noop"].includes(result.state));
+      notice(statuses[result.state], !["saved", "noop", "reconciled"].includes(result.state));
       discardPending();
       requestState = "completed";
       if (canEdit) selectDraft();

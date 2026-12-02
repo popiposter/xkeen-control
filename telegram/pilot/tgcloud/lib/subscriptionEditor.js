@@ -1,5 +1,5 @@
 import { validRouterId } from "./fleet.js";
-import { fresh, privateMessage, stripUnsafeNodeIdentity, utf8Length, validId } from "./protocol.js";
+import { fresh, futureSkew, privateMessage, stripUnsafeNodeIdentity, utf8Length, validId } from "./protocol.js";
 
 const commandPrefix = "xkeen-subscription-editor-v1:";
 export const subscriptionEditorReportPrefix = "xkeen-subscription-editor-report-v1:";
@@ -13,7 +13,7 @@ const seenLimit = 8;
 const nodeCountLimit = 256;
 const previewOutcomes = ["preview", "noop", "failed", "refused"];
 const confirmOutcomes = ["accepted", "saved", "failed", "inspection-required", "refused"];
-const recoveryOutcomes = ["accepted", "saved", "failed", "inspection-required"];
+const recoveryOutcomes = ["accepted", "saved", "failed", "inspection-required", "reconciled"];
 
 function exact(value, fields) {
   return value !== null && typeof value === "object" && !Array.isArray(value) &&
@@ -101,6 +101,10 @@ function parseReport(message, pair, now) {
     if (!validRecovery(report.recovery)) return null;
     fields.push("recovery");
   }
+  if (Object.hasOwn(report ?? {}, "receiptChecked")) {
+    if (report.receiptChecked !== true) return null;
+    fields.push("receiptChecked");
+  }
   const json = JSON.stringify(report);
   const goJSON = json.replace(/[<>&\u2028\u2029]/g, character =>
     "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0"));
@@ -125,8 +129,8 @@ function parseReport(message, pair, now) {
 
 async function migrated(db) {
   const [schema] = await db.all(`SELECT count(*) AS present FROM pragma_table_info('fleet_subscription_editor')
-    WHERE name IN ('sequence', 'request_epoch')`);
-  return schema?.present === 2;
+    WHERE name IN ('sequence', 'request_epoch', 'request_fingerprint')`);
+  return schema?.present === 3;
 }
 
 function binding(pair, slot, owner) {
@@ -138,13 +142,19 @@ const online = "observed_at >= :now - 120 AND received_at >= :now - 180";
 
 async function receive(db, pair, slot, owner, message, report, now) {
   // An epoch change invalidates drafts but cannot discard a dispatched save.
-  // Only a matching durable recovery receipt can settle a prior-epoch save.
+  // Resolve only exact durable recovery or separately proven non-delivery.
   const samePair = `editor.router_id = excluded.router_id AND editor.agent_id = excluded.agent_id
     AND editor.owner_id = excluded.owner_id`;
   const sameEpoch = `${samePair} AND editor.epoch = excluded.epoch AND editor.fingerprint = excluded.fingerprint`;
   const confirming = `editor.phase IN ('confirm-claimed', 'confirm-sent', 'confirm-unknown')`;
-  const unsettled = `(editor.result IS NULL OR json_extract(editor.result, '$.state') = 'accepted')`;
+  const savedState = "json_extract(editor.result, '$.state')";
+  const unsettled = `(editor.result IS NULL OR ${savedState} = 'accepted')`;
   const retained = `(${sameEpoch}) OR ((${samePair}) AND ${confirming})`;
+  const matchesReceipt = `editor.request_epoch = :recoveryEpoch AND editor.request_id = :recoveryRequest
+    AND editor.sequence = :recoverySequence`;
+  const exactRecovery = `(${samePair}) AND ${confirming} AND (${matchesReceipt})`;
+  const conflictingReceipt = `:recoverySequence >= editor.sequence AND NOT coalesce((${matchesReceipt}), 0)`;
+  const sameRequestKey = "editor.request_fingerprint = excluded.fingerprint";
   const result = report.result;
   const recovery = report.recovery;
   const isPreview = previewOutcomes.includes(result?.state);
@@ -162,30 +172,41 @@ async function receive(db, pair, slot, owner, message, report, now) {
        request_id = CASE WHEN ${retained} THEN editor.request_id END,
        request_epoch = CASE WHEN (${retained}) AND editor.request_id IS NOT NULL
          THEN coalesce(editor.request_epoch, editor.epoch) END,
+       request_fingerprint = CASE WHEN (${retained}) AND (${sameRequestKey})
+         AND NOT coalesce((${conflictingReceipt}), 0) THEN editor.request_fingerprint END,
        request_expires_at = CASE WHEN ${retained} THEN editor.request_expires_at END,
        confirm_issued_at = CASE WHEN ${retained} THEN editor.confirm_issued_at END,
        phase = CASE WHEN ${retained} THEN editor.phase END,
        result = CASE
          WHEN NOT coalesce((${retained}), 0) THEN NULL
-         WHEN (${samePair}) AND ${confirming} AND ${unsettled}
-           AND editor.request_epoch <> excluded.epoch AND editor.request_epoch = :recoveryEpoch
-           AND editor.request_id = :recoveryRequest AND editor.sequence = :recoverySequence THEN :recoveryResult
+         WHEN (${exactRecovery}) AND (
+           (:recoveryState = 'reconciled' AND (${unsettled} OR ${savedState} = 'inspection-required'))
+           OR (:recoveryState IN ('saved', 'failed', 'inspection-required') AND ${unsettled})
+         ) THEN :recoveryResult
          WHEN (${sameEpoch}) AND editor.request_epoch = excluded.epoch AND editor.request_id = :request AND (
            (:preview = 1 AND editor.phase IN ('preview-claimed', 'preview-sent', 'preview-unknown')
              AND editor.result IS NULL AND :observed <= editor.request_expires_at
              AND (:previewExpiry IS NULL OR :previewExpiry > :now))
-           OR (:confirm = 1 AND ${confirming} AND ${unsettled}
-             AND editor.confirm_issued_at <= :observed + 5)
+           OR (:confirm = 1 AND ${confirming} AND ${unsettled} AND (${sameRequestKey})
+             AND NOT coalesce((${conflictingReceipt}), 0)
+             AND editor.confirm_issued_at <= :observed + ${futureSkew}
+             AND (:resultState <> 'refused' OR (editor.result IS NULL AND NOT coalesce((${matchesReceipt}), 0))))
          ) THEN :result
+         WHEN (${exactRecovery}) AND ${unsettled} THEN :recoveryResult
+         WHEN (${samePair}) AND ${confirming} AND editor.result IS NULL AND (${sameRequestKey})
+           AND :receiptChecked = 1 AND :observed > editor.request_expires_at + ${futureSkew}
+           AND (:recoverySequence IS NULL OR :recoverySequence < editor.sequence)
+           THEN json_object('requestId', editor.request_id, 'state', 'not-delivered')
          ELSE editor.result END
      WHERE editor.router_id <> excluded.router_id OR editor.agent_id <> excluded.agent_id
        OR (editor.message_id < excluded.message_id AND editor.observed_at <= excluded.observed_at)`,
     { ...binding(pair, slot, owner), ":now": now, ":observed": report.observedAt, ":message": message.message_id,
       ":epoch": report.epoch, ":fingerprint": report.fingerprint, ":inventory": JSON.stringify(report.subscriptions),
       ":request": result?.requestId ?? null, ":result": result ? JSON.stringify(result) : null,
+      ":resultState": result?.state ?? null, ":receiptChecked": Number(report.receiptChecked === true),
       ":preview": Number(isPreview), ":previewExpiry": result?.expiresAt ?? null, ":confirm": Number(isConfirm),
       ":recoveryEpoch": recovery?.epoch ?? null, ":recoveryRequest": recovery?.requestId ?? null,
-      ":recoverySequence": recovery?.sequence ?? null,
+      ":recoverySequence": recovery?.sequence ?? null, ":recoveryState": recovery?.state ?? null,
       ":recoveryResult": recovery ? JSON.stringify({ requestId: recovery.requestId, state: recovery.state }) : null }
   );
 }
@@ -204,7 +225,7 @@ function projectedResult(row, now) {
   if (row.phase?.startsWith("confirm-")) {
     if (result && result.state !== "accepted") return result;
     if (!row.online || row.request_epoch !== row.epoch || row.confirm_issued_at < now - settlementTTL) return waiting("unknown");
-    return result ?? waiting(row.phase === "confirm-unknown" ? "unknown" : "requested");
+    return result ?? waiting(row.phase === "confirm-unknown" || row.request_expires_at + futureSkew < now ? "unknown" : "requested");
   }
   if (!row.online) return undefined;
   if (result?.state === "preview") return result.expiresAt > now ? result : waiting("expired");
@@ -225,7 +246,7 @@ function ready(row, now) {
 
 async function cancel(db, params, requestId, now) {
   const { rowsAffected } = await db.run(
-    `UPDATE fleet_subscription_editor SET request_id = NULL, request_epoch = NULL, request_expires_at = NULL,
+    `UPDATE fleet_subscription_editor SET request_id = NULL, request_epoch = NULL, request_fingerprint = NULL, request_expires_at = NULL,
        phase = NULL, result = NULL
      WHERE ${bound} AND request_id = :request AND phase IN ('preview-claimed', 'preview-sent', 'preview-unknown')
        AND (result IS NULL OR json_extract(result, '$.state') = 'preview')`,
@@ -238,7 +259,7 @@ async function cancel(db, params, requestId, now) {
 async function claimPreview(db, params, input, now) {
   const { rows } = await db.run(
     `UPDATE fleet_subscription_editor SET sequence = sequence + 1, request_id = :request,
-       request_epoch = :epoch, request_expires_at = :expires,
+       request_epoch = :epoch, request_fingerprint = NULL, request_expires_at = :expires,
        phase = 'preview-claimed', result = NULL, confirm_issued_at = NULL,
        seen = json_insert((
          SELECT json_group_array(json(value)) FROM json_each(seen) WHERE json_extract(value, '$[1]') > :now
@@ -249,7 +270,7 @@ async function claimPreview(db, params, input, now) {
            (result IS NULL AND request_expires_at <= :now) OR json_extract(result, '$.state') IN ('noop', 'failed', 'refused')
            OR (json_extract(result, '$.state') = 'preview' AND json_extract(result, '$.expiresAt') <= :now)
          )) OR (phase IN ('confirm-claimed', 'confirm-sent', 'confirm-unknown')
-           AND json_extract(result, '$.state') IN ('saved', 'failed', 'refused')))
+           AND json_extract(result, '$.state') IN ('saved', 'failed', 'refused', 'not-delivered', 'reconciled')))
        AND NOT EXISTS (SELECT 1 FROM json_each(seen)
          WHERE json_extract(value, '$[0]') = :request AND json_extract(value, '$[1]') > :now)
        AND (SELECT count(*) FROM json_each(seen) WHERE json_extract(value, '$[1]') > :now) < ${seenLimit}
@@ -261,7 +282,8 @@ async function claimPreview(db, params, input, now) {
 
 async function claimConfirm(db, params, input, now) {
   const { rows } = await db.run(
-    `UPDATE fleet_subscription_editor SET phase = 'confirm-claimed', confirm_issued_at = :now, result = NULL
+    `UPDATE fleet_subscription_editor SET phase = 'confirm-claimed', confirm_issued_at = :now,
+       request_fingerprint = fingerprint, request_expires_at = :expires, result = NULL
      WHERE ${bound} AND ${online} AND epoch = :epoch AND request_epoch = :epoch AND request_id = :request AND sequence > 0
        AND phase IN ('preview-claimed', 'preview-sent', 'preview-unknown')
        AND json_extract(result, '$.state') = 'preview' AND json_extract(result, '$.ref') = :ref
@@ -288,11 +310,12 @@ async function dispatch(db, api, pair, params, input, now, sequence) {
   const scope = { ...params, ":request": input.requestId, ":epoch": input.epoch, ":phase": phase, ":sequence": sequence };
   const claimed = `${bound} AND request_id = :request AND epoch = :epoch AND request_epoch = :epoch
     AND phase = :phase AND sequence = :sequence`;
+  const sendable = input.action === "confirm" ? `${claimed} AND result IS NULL` : claimed;
   let outcome = "sent";
   for (const message of messages(input, now, sequence)) {
     // Cancel/rotation can stop the unsent remainder. A send in flight may have
     // arrived even if the request times out, so the relay cannot retry it.
-    const [row] = await db.all(`SELECT 1 FROM fleet_subscription_editor WHERE ${claimed}`, scope);
+    const [row] = await db.all(`SELECT 1 FROM fleet_subscription_editor WHERE ${sendable}`, scope);
     if (!row) return { state: "unavailable" };
     try {
       const sent = await api.sendMessage({ chat_id: pair.agentBotId, text: commandPrefix + JSON.stringify(message) });

@@ -322,12 +322,13 @@ func (e *fleetSubscriptionEditor) dispatch(ctx context.Context, hooks *FleetSubs
 		confirm := *e.confirm
 		e.confirm = nil
 		// Once the receipt is durable, the exact preview is consumed regardless of the outcome.
-		if receipt, claimed := e.claimConfirm(confirm, allowed && confirm.ExpiresAt > now); claimed {
+		if receipt, release := e.claimConfirm(confirm, allowed && confirm.ExpiresAt > now); release != nil {
 			preview := e.preview
 			e.preview = nodes.SubscriptionEditorPreview{}
 			e.ref, e.expiresAt = "", 0
 			e.setResult(confirm.RequestID, "accepted")
 			go func() {
+				defer release()
 				err := hooks.Apply(ctx, e.binding(), preview, confirm.AcceptMissing, e.authorized)
 				hooks.Cancel(e.binding(), preview.Token)
 				state := "saved"
@@ -337,7 +338,7 @@ func (e *fleetSubscriptionEditor) dispatch(ctx context.Context, hooks *FleetSubs
 						state = "inspection-required"
 					}
 				}
-				if !e.settleConfirm(receipt, state) {
+				if !writeSubscriptionEditorOutcome(e.receiptPath(), receipt, state) {
 					state = "inspection-required"
 				}
 				e.setResult(confirm.RequestID, state)
@@ -392,27 +393,35 @@ func (e *fleetSubscriptionEditor) dispatch(ctx context.Context, hooks *FleetSubs
 	e.setResult(a.message.RequestID, "preview")
 }
 
-func (e *fleetSubscriptionEditor) claimConfirm(message subscriptionEditMessage, allowed bool) (subscriptionEditReceipt, bool) {
+func (e *fleetSubscriptionEditor) receiptPath() string {
+	return filepath.Join(filepath.Dir(e.path), subscriptionEditorReceipt)
+}
+
+func (e *fleetSubscriptionEditor) claimConfirm(message subscriptionEditMessage, allowed bool) (subscriptionEditReceipt, func()) {
 	if !allowed {
-		return subscriptionEditReceipt{}, false
+		return subscriptionEditReceipt{}, nil
 	}
-	path := filepath.Join(filepath.Dir(e.path), subscriptionEditorReceipt)
+	path := e.receiptPath()
 	unlock, err := lockQualityReceipt(path + ".lock")
 	if err != nil {
-		return subscriptionEditReceipt{}, false
+		return subscriptionEditReceipt{}, nil
 	}
-	defer unlock()
 	previous, ok := readSubscriptionEditReceipt(path)
-	if !ok || previous.IssuedAt > message.IssuedAt || !e.authorized() ||
-		e.ownsReceipt(previous) && (previous.State == "accepted" || previous.State == "inspection-required") ||
+	if !ok || previous.IssuedAt > message.IssuedAt || !e.authorized() || time.Now().Unix() >= message.ExpiresAt ||
+		e.ownsReceipt(previous) && previous.needsInspection() ||
 		previous.Epoch == message.Epoch && previous.Sequence >= message.Sequence {
-		return subscriptionEditReceipt{}, false
+		unlock()
+		return subscriptionEditReceipt{}, nil
 	}
 	receipt := subscriptionEditReceipt{RouterID: e.pair.RouterID, OperatorBotID: e.pair.OperatorBotID,
 		OperatorUserID: e.pair.EditorUserID, Epoch: message.Epoch, RequestID: message.RequestID,
 		Sequence: message.Sequence, IssuedAt: message.IssuedAt, State: "accepted"}
 	data, err := json.Marshal(receipt)
-	return receipt, err == nil && writeProtectedAuthority(path, data) == nil
+	if err != nil || writeProtectedAuthority(path, data) != nil {
+		unlock()
+		return subscriptionEditReceipt{}, nil
+	}
+	return receipt, unlock
 }
 
 func readSubscriptionEditReceipt(path string) (subscriptionEditReceipt, bool) {
@@ -430,22 +439,21 @@ func readSubscriptionEditReceipt(path string) (subscriptionEditReceipt, bool) {
 		return receipt, false
 	}
 	switch receipt.State {
-	case "accepted", "saved", "failed", "inspection-required":
+	case "accepted", "saved", "failed", "inspection-required", "reconciled":
 		return receipt, true
 	default:
 		return receipt, false
 	}
 }
 
-func (e *fleetSubscriptionEditor) settleConfirm(receipt subscriptionEditReceipt, state string) bool {
-	path := filepath.Join(filepath.Dir(e.path), subscriptionEditorReceipt)
-	unlock, err := lockQualityReceipt(path + ".lock")
-	if err != nil {
-		return false
-	}
-	defer unlock()
+func (receipt subscriptionEditReceipt) needsInspection() bool {
+	return receipt.State == "accepted" || receipt.State == "inspection-required"
+}
+
+// The receipt lock must remain held by the caller through this write.
+func writeSubscriptionEditorOutcome(path string, receipt subscriptionEditReceipt, state string) bool {
 	current, ok := readSubscriptionEditReceipt(path)
-	if !ok || current != receipt || current.State != "accepted" {
+	if !ok || current != receipt || !current.needsInspection() {
 		return false
 	}
 	receipt.State = state
@@ -453,12 +461,19 @@ func (e *fleetSubscriptionEditor) settleConfirm(receipt subscriptionEditReceipt,
 	return err == nil && writeProtectedAuthority(path, data) == nil
 }
 
-func (e *fleetSubscriptionEditor) recoveryReport() *subscriptionEditRecovery {
-	receipt, ok := readSubscriptionEditReceipt(filepath.Join(filepath.Dir(e.path), subscriptionEditorReceipt))
-	if !ok || !e.ownsReceipt(receipt) {
-		return nil
+func (e *fleetSubscriptionEditor) recoveryReport() (*subscriptionEditRecovery, bool) {
+	unlock, err := lockQualityReceipt(e.receiptPath() + ".lock")
+	if err == nil {
+		defer unlock()
 	}
-	return &subscriptionEditRecovery{receipt.RequestID, receipt.Epoch, receipt.Sequence, receipt.State}
+	receipt, ok := readSubscriptionEditReceipt(e.receiptPath())
+	if !ok || receipt.RequestID != "" && !e.ownsReceipt(receipt) {
+		return nil, false
+	}
+	if receipt.RequestID == "" {
+		return nil, err == nil
+	}
+	return &subscriptionEditRecovery{receipt.RequestID, receipt.Epoch, receipt.Sequence, receipt.State}, err == nil
 }
 
 func (e *fleetSubscriptionEditor) ownsReceipt(receipt subscriptionEditReceipt) bool {
@@ -467,8 +482,8 @@ func (e *fleetSubscriptionEditor) ownsReceipt(receipt subscriptionEditReceipt) b
 }
 
 func (e *fleetSubscriptionEditor) previousConfirmationSettled() bool {
-	receipt, ok := readSubscriptionEditReceipt(filepath.Join(filepath.Dir(e.path), subscriptionEditorReceipt))
-	return ok && (!e.ownsReceipt(receipt) || receipt.State == "saved" || receipt.State == "failed")
+	receipt, ok := readSubscriptionEditReceipt(e.receiptPath())
+	return ok && (!e.ownsReceipt(receipt) || !receipt.needsInspection())
 }
 
 func (r *fleetReviewer) sendSubscriptionEditorReport(ctx context.Context, value fleetAuthority, hooks *FleetSubscriptionEditorHooks, transport *telegram) time.Duration {
@@ -485,14 +500,16 @@ func (r *fleetReviewer) sendSubscriptionEditorReport(ctx context.Context, value 
 		inventory = append(inventory, [3]any{row.ID, row.Name, row.HasFallback})
 	}
 	report := struct {
-		RouterID      string                    `json:"routerId"`
-		ObservedAt    int64                     `json:"observedAt"`
-		Epoch         string                    `json:"epoch"`
-		Fingerprint   string                    `json:"fingerprint"`
-		Subscriptions [][3]any                  `json:"subscriptions"`
-		Result        any                       `json:"result,omitempty"`
-		Recovery      *subscriptionEditRecovery `json:"recovery,omitempty"`
-	}{value.RouterID, time.Now().Unix(), e.epoch, e.fingerprint, inventory, nil, e.recoveryReport()}
+		RouterID       string                    `json:"routerId"`
+		ObservedAt     int64                     `json:"observedAt"`
+		Epoch          string                    `json:"epoch"`
+		Fingerprint    string                    `json:"fingerprint"`
+		Subscriptions  [][3]any                  `json:"subscriptions"`
+		Result         any                       `json:"result,omitempty"`
+		Recovery       *subscriptionEditRecovery `json:"recovery,omitempty"`
+		ReceiptChecked bool                      `json:"receiptChecked,omitempty"`
+	}{RouterID: value.RouterID, ObservedAt: time.Now().Unix(), Epoch: e.epoch, Fingerprint: e.fingerprint, Subscriptions: inventory}
+	report.Recovery, report.ReceiptChecked = e.recoveryReport()
 	if result := e.getResult(); result.RequestID != "" {
 		report.Result = result
 		if result.State == "preview" {

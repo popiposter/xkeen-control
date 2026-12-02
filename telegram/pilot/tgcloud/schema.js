@@ -68,6 +68,7 @@ export const fleetSubscriptionEditor = table("fleet_subscription_editor", {
   sequence: integer("sequence").notNull().default(0),
   requestId: text("request_id"),
   requestEpoch: text("request_epoch"),
+  requestFingerprint: text("request_fingerprint"),
   requestExpiresAt: integer("request_expires_at"),
   confirmIssuedAt: integer("confirm_issued_at"),
   phase: text("phase"),

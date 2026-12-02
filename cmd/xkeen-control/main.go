@@ -166,6 +166,13 @@ func main() {
 			}
 			guard = initialsetup.Maintenance
 		}
+		if len(os.Args) > 2 && os.Args[2] == "subscription-editor" {
+			if !validSubscriptionEditorArgs(os.Args[3:]) {
+				log.Print(subscriptionEditorUsage)
+				os.Exit(2)
+			}
+			guard = initialsetup.Maintenance
+		}
 		close, err := guard()
 		if err != nil {
 			log.Print(err)
@@ -482,7 +489,8 @@ func updateReadOnlyCommand(args []string) bool {
 	if len(args) == 2 && (args[0] == "version" && args[1] == "--json" || args[0] == "setup" && (args[1] == "guard" || args[1] == "inspect") || args[0] == "self-update" && (args[1] == "inspect" || args[1] == "inspect-installed" || args[1] == "inspect-capabilities")) {
 		return true
 	}
-	return len(args) == 3 && args[0] == "nodes" && args[1] == "recovery" && args[2] == "inspect"
+	return len(args) == 3 && args[0] == "nodes" &&
+		(args[1] == "recovery" || args[1] == "subscription-editor") && args[2] == "inspect"
 }
 
 func runCapabilityInspection(ctx context.Context, out io.Writer, admit func() (func(), error), inspect func(context.Context) (panelupdate.CapabilityReport, error)) error {
@@ -595,13 +603,13 @@ func runNodesCommand(args []string) error {
 		return errors.New("usage: xkeen-control nodes {validate|render --output PATH|reconcile-runtime}")
 	}
 	switch args[0] {
+	case "subscription-editor":
+		return runSubscriptionEditorCommand(args[1:])
 	case "recovery":
 		if !validRecoveryArgs(args[1:]) {
 			return errors.New("usage: nodes recovery {inspect|activate-current --digest SHA256|verify-existing --digest SHA256}")
 		}
-		configDir := getenv("XKEEN_XRAY_CONFIG_DIR", defaultXrayConfigDir)
-		manager = newNodeManager(nil, authority.NewLease(), &xkeen.ConfigEditor{PreviousDir: getenv("XKEEN_NATIVE_CONFIG_PREVIOUS_DIR", "/opt/etc/xkeen-control/previous/native-config")})
-		runtime := nodes.ProcessRecoveryRuntime{Binary: getenv("XKEEN_XRAY_BINARY", "/opt/sbin/xray"), ConfigDir: configDir, ReceiptPath: getenv("XKEEN_NATIVE_JOB_RECEIPT", "/opt/etc/xkeen-control/state/native-jobs/last-job.json")}
+		manager, runtime := newOfflineNodeManager()
 		ctx, cancel := context.WithTimeout(context.Background(), nodes.DefaultTransactionTimeout)
 		defer cancel()
 		if args[1] == "inspect" {
@@ -650,6 +658,13 @@ func runNodesCommand(args []string) error {
 	default:
 		return errors.New("usage: xkeen-control nodes {validate|render --output PATH|reconcile-runtime}")
 	}
+}
+
+func newOfflineNodeManager() (*nodes.Manager, nodes.ProcessRecoveryRuntime) {
+	configDir := getenv("XKEEN_XRAY_CONFIG_DIR", defaultXrayConfigDir)
+	manager := newNodeManager(nil, authority.NewLease(), &xkeen.ConfigEditor{PreviousDir: getenv("XKEEN_NATIVE_CONFIG_PREVIOUS_DIR", "/opt/etc/xkeen-control/previous/native-config")})
+	runtime := nodes.ProcessRecoveryRuntime{Binary: getenv("XKEEN_XRAY_BINARY", "/opt/sbin/xray"), ConfigDir: configDir, ReceiptPath: getenv("XKEEN_NATIVE_JOB_RECEIPT", "/opt/etc/xkeen-control/state/native-jobs/last-job.json")}
+	return manager, runtime
 }
 
 func validRecoveryArgs(args []string) bool {
