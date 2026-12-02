@@ -47,6 +47,18 @@ function openApp(webApp, localStorage) {
       showModal() { this.open = true; }
     },
     "confirm-title": {},
+    subscriptions: { hidden: true },
+    "subscriptions-status": {},
+    "subscriptions-result": container(),
+    "start-subscriptions": {
+      disabled: true,
+      addEventListener(event, handler) { this[event] = handler; }
+    },
+    "subscriptions-confirm": {
+      addEventListener(event, handler) { this[event] = handler; },
+      showModal() { this.open = true; }
+    },
+    "subscriptions-confirm-title": {},
     refresh: {
       disabled: true,
       addEventListener(event, handler) { this[event] = handler; }
@@ -102,6 +114,49 @@ test("notification bell combines both routers and remembers read events", () => 
   assert.match(first.children[2].textContent, /Ошибки подписок · 2/);
   assert.match(second.children[0].textContent, /0\.4\.32/);
   assert.equal(openApp(app, storage)["alerts-unread"].hidden, true);
+});
+
+test("subscription refresh confirms the chosen router and renders its distinct outcome", () => {
+  const requests = [];
+  let result;
+  const view = openApp({
+    initData: "synthetic", ready() {},
+    Serverless: {
+      call(method, input, reply) {
+        if (method === "startRefresh") {
+          requests.push(input.routerId);
+          result = { state: "requested" };
+          reply(null, result);
+          return;
+        }
+        reply(null, { routers: [
+          { routerId: "home-fixture", alias: "Дом", connection: "online", xrayRunning: true },
+          { routerId: "remote-fixture", alias: "Дача", connection: "online", xrayRunning: true,
+            refreshEpoch: "0123456789abcdef0123456789abcdef", refresh: result }
+        ] });
+      }
+    }
+  });
+  assert.equal(view.subscriptions.hidden, true);
+  view.router.value = "remote-fixture";
+  view.router.onchange();
+  const action = view["start-subscriptions"];
+  const dialog = view["subscriptions-confirm"];
+  action.click();
+  assert.match(view["subscriptions-confirm-title"].textContent, /«Дача»/);
+  dialog.returnValue = "cancel";
+  dialog.close();
+  assert.deepEqual(requests, []);
+  action.click();
+  dialog.returnValue = "start";
+  dialog.close();
+  assert.deepEqual(requests, ["remote-fixture"]);
+  assert.equal(action.disabled, true);
+  result = { state: "completed", total: 3, changed: 1, unchanged: 1, deferred: 0, review: 1, failed: 0 };
+  view.refresh.click();
+  assert.equal(view["subscriptions-result"].children[3].children[1].textContent, 1);
+  assert.equal(view["subscriptions-result"].children[3].dataset.attention, "true");
+  assert.equal(action.disabled, false);
 });
 
 test("Mini App switches between distinct router snapshots", () => {

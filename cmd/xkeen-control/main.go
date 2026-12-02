@@ -423,6 +423,15 @@ func main() {
 			Read: func(generation uint64) notifications.FleetQuality {
 				return telegramFleetQuality(qualityService.ReadTracked(generation), generation, nodeManager.ReportIdentities)
 			},
+		}, notifications.FleetRefreshHooks{
+			Start: subscriptionRefresher.StartTrackedRefresh,
+			Read: func(generation uint64) notifications.FleetRefresh {
+				status := subscriptionRefresher.ReadTrackedRefresh(generation)
+				return notifications.FleetRefresh{
+					State: status.State, Total: status.Total, Changed: status.Changed, Unchanged: status.Unchanged,
+					Deferred: status.Deferred, Review: status.Review, Failed: status.Failed,
+				}
+			},
 		}, notificationService)
 		go notificationService.RunControl(runtimeContext, func(ctx context.Context, command notifications.Command) notifications.ControlResult {
 			if command == notifications.RefreshSubscriptions {

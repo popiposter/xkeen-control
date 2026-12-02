@@ -52,27 +52,33 @@ type fleetQualityReceipt struct {
 }
 
 type fleetReviewer struct {
-	pair       fleetAuthority
-	offset     int64
-	receipt    fleetQualityReceipt
-	generation uint64
-	state      string
-	lastUpdate time.Time
-	result     *FleetQuality
-	epoch      string
+	pair         fleetAuthority
+	offset       int64
+	receipt      fleetQualityReceipt
+	generation   uint64
+	state        string
+	lastUpdate   time.Time
+	result       *FleetQuality
+	epoch        string
+	refresh      fleetRefreshRun
+	refreshReady bool
 }
 
 func parseFleetQualityRequest(update botUpdate, value fleetAuthority, now int64) (fleetQualityRequest, bool) {
+	return parseFleetRequest(update, value, now, fleetQualityPrefix)
+}
+
+func parseFleetRequest(update botUpdate, value fleetAuthority, now int64, prefix string) (fleetQualityRequest, bool) {
 	var request fleetQualityRequest
 	msg := update.Message
 	if update.ID <= 0 || update.ID >= 1<<63-1 || msg == nil || !msg.From.Bot ||
 		msg.From.ID != value.OperatorBotID || msg.Chat.ID != value.OperatorBotID || msg.Chat.Type != "private" ||
 		len(msg.Forward) != 0 || len(msg.SenderChat) != 0 || len(msg.ViaBot) != 0 || msg.EditDate != 0 ||
 		msg.Date < now-fleetQualityTTL || msg.Date > now+5 ||
-		len(msg.Text) > 160 || !strings.HasPrefix(msg.Text, fleetQualityPrefix) {
+		len(msg.Text) > 160 || !strings.HasPrefix(msg.Text, prefix) {
 		return request, false
 	}
-	body := []byte(strings.TrimPrefix(msg.Text, fleetQualityPrefix))
+	body := []byte(strings.TrimPrefix(msg.Text, prefix))
 	if _, err := DecodeObject(body, "routerId", "issuedAt", "epoch"); err != nil {
 		return request, false
 	}
@@ -103,7 +109,13 @@ func readFleetQualityReceipt(path string) (fleetQualityReceipt, bool) {
 }
 
 func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fleetAuthority, transport *telegram, hooks FleetQualityHooks) (string, *FleetQuality) {
-	if !value.AllowQuality || hooks.Start == nil || hooks.Read == nil {
+	return r.pollActions(ctx, authorityPath, value, transport, hooks, FleetRefreshHooks{})
+}
+
+func (r *fleetReviewer) pollActions(ctx context.Context, authorityPath string, value fleetAuthority, transport *telegram, hooks FleetQualityHooks, refresh FleetRefreshHooks) (string, *FleetQuality) {
+	qualityOn := value.AllowQuality && hooks.Start != nil && hooks.Read != nil
+	refreshOn := value.AllowRefresh && refresh.Start != nil && refresh.Read != nil
+	if !qualityOn && !refreshOn {
 		*r = fleetReviewer{}
 		return "", nil
 	}
@@ -114,14 +126,19 @@ func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fl
 		return "", nil
 	}
 	path := filepath.Join(filepath.Dir(authorityPath), "telegram-fleet-quality.json")
-	receipt, ok := readFleetQualityReceipt(path)
-	if !ok {
+	refreshPath := filepath.Join(filepath.Dir(authorityPath), "telegram-fleet-refresh.json")
+	receipt, qualityReceiptOK := readFleetQualityReceipt(path)
+	refreshReceipt, refreshReceiptOK := readFleetQualityReceipt(refreshPath)
+	qualityOn = qualityOn && qualityReceiptOK
+	refreshOn = refreshOn && refreshReceiptOK
+	if !qualityOn && !refreshOn {
 		*r = fleetReviewer{}
 		return "", nil
 	}
-	if r.pair != value || r.receipt != receipt {
-		*r = fleetReviewer{pair: value, receipt: receipt}
+	if r.pair != value || r.receipt != receipt || r.refresh.receipt != refreshReceipt {
+		*r = fleetReviewer{pair: value, receipt: receipt, refresh: fleetRefreshRun{receipt: refreshReceipt}}
 	}
+	r.refreshReady = refreshOn
 	if r.epoch == "" {
 		r.offset = -1
 	} else if time.Since(r.lastUpdate) > 4*time.Minute {
@@ -145,6 +162,7 @@ func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fl
 			r.lastUpdate = time.Now()
 		}
 		var request fleetQualityRequest
+		var refreshRequest fleetQualityRequest
 		for _, update := range updates {
 			if update.ID < r.offset || update.ID <= 0 || update.ID >= 1<<63-1 {
 				continue
@@ -154,14 +172,32 @@ func (r *fleetReviewer) poll(ctx context.Context, authorityPath string, value fl
 			if draining {
 				continue
 			}
-			if candidate, ok := parseFleetQualityRequest(update, value, time.Now().Unix()); ok && candidate.Epoch == r.epoch &&
+			now := time.Now().Unix()
+			if candidate, ok := parseFleetQualityRequest(update, value, now); qualityOn && ok && candidate.Epoch == r.epoch &&
 				candidate.IssuedAt > r.receipt.IssuedAt && candidate.IssuedAt > request.IssuedAt {
 				request = candidate
 			}
+			if candidate, ok := parseFleetRequest(update, value, now, fleetRefreshPrefix); refreshOn && ok && candidate.Epoch == r.epoch &&
+				candidate.IssuedAt > r.refresh.receipt.IssuedAt && candidate.IssuedAt > refreshRequest.IssuedAt {
+				refreshRequest = candidate
+			}
 		}
-		if request.IssuedAt != 0 {
+		if request.IssuedAt != 0 && !r.refreshBusy(refresh) {
 			r.admit(ctx, authorityPath, path, value, request, hooks)
 		}
+		if refreshRequest.IssuedAt != 0 {
+			qualityBusy := false
+			if r.generation != 0 && hooks.Read != nil {
+				state := hooks.Read(r.generation).State
+				qualityBusy = state == "rtt" || state == "speed"
+			}
+			if !qualityBusy {
+				r.admitRefresh(ctx, authorityPath, refreshPath, value, refreshRequest, refresh)
+			}
+		}
+	}
+	if !qualityOn {
+		return "", nil
 	}
 	if r.receipt.IssuedAt == 0 || r.receipt.RouterID != value.RouterID || r.receipt.OperatorBotID != value.OperatorBotID {
 		return r.epoch, nil

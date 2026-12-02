@@ -1,7 +1,6 @@
 import { validId } from "./protocol.js";
 
 const requestTTL = 120;
-const prefix = "xkeen-quality-v1:";
 
 export function validQualityEpoch(epoch) {
   return typeof epoch === "string" && epoch.length === 32 && /^[a-f0-9]{32}$/.test(epoch);
@@ -45,16 +44,24 @@ export async function requestQuality(db, api, pairings, view, routerId, now) {
       router.connection !== "online" || !router.xrayRunning) {
     return { state: "unavailable" };
   }
-  if (["requested", "rtt", "speed"].includes(router.quality?.state)) return { state: "busy" };
+  if (["requested", "rtt", "speed"].includes(router.quality?.state) ||
+      ["requested", "queued", "running"].includes(router.refresh?.state)) return { state: "busy" };
   const pair = pairings[slot];
-  const epoch = router.qualityEpoch;
+  return dispatchFleetRequest(db, api, pair, slot, router.qualityEpoch, now, "quality");
+}
+
+export async function dispatchFleetRequest(db, api, pair, slot, epoch, now, action) {
+  const refresh = action === "refresh";
+  const table = refresh ? "fleet_refresh_request" : "fleet_request";
+  const prefix = refresh ? "xkeen-subscriptions-v1:" : "xkeen-quality-v1:";
+  const routerId = pair.routerId;
   const params = { ":slot": slot + 1, ":router": routerId, ":agent": pair.agentBotId, ":issued": now, ":epoch": epoch };
   const { rowsAffected } = await db.run(
-    `INSERT INTO fleet_request (slot, router_id, agent_id, issued_at, epoch, state)
+    `INSERT INTO ${table} (slot, router_id, agent_id, issued_at, epoch, state)
      VALUES (:slot, :router, :agent, :issued, :epoch, 'claimed')
      ON CONFLICT(slot) DO UPDATE SET router_id = excluded.router_id, agent_id = excluded.agent_id,
        issued_at = excluded.issued_at, epoch = excluded.epoch, state = 'claimed'
-     WHERE fleet_request.issued_at <= excluded.issued_at - 120`,
+     WHERE ${table}.issued_at <= excluded.issued_at - ${requestTTL}`,
     params
   );
   if (rowsAffected !== 1) return { state: "busy" };
@@ -68,7 +75,7 @@ export async function requestQuality(db, api, pairings, view, routerId, now) {
     state = "unknown";
   }
   await db.run(
-    `UPDATE fleet_request SET state = :state
+    `UPDATE ${table} SET state = :state
      WHERE slot = :slot AND router_id = :router AND agent_id = :agent AND issued_at = :issued AND epoch = :epoch`,
     { ...params, ":state": state }
   );

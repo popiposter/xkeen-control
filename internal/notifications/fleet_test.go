@@ -84,6 +84,9 @@ func TestFleetSnapshotFitsWithFullPoolAndQualityIdentities(t *testing.T) {
 		QualityEnabled:   true, QualityEpoch: strings.Repeat("a", 32),
 		Quality: &FleetQuality{IssuedAt: observed, FinishedAt: observed, State: "completed",
 			Eligible: 8192, Probed: 8192, Measured: 8192, Candidates: candidates},
+		RefreshEpoch: strings.Repeat("a", 32),
+		Refresh: &FleetRefresh{IssuedAt: observed, State: "completed", Total: 32,
+			Changed: 10, Unchanged: 10, Deferred: 10, Review: 1, Failed: 1},
 	}
 	wire, err := json.Marshal(snapshot)
 	if err != nil || len(fleetPrefix)+len(wire) > fleetLimit {

@@ -29,3 +29,12 @@ export const fleetRequest = table("fleet_request", {
   epoch: text("epoch").notNull().default(""),
   state: text("state").notNull()
 });
+
+export const fleetRefreshRequest = table("fleet_refresh_request", {
+  slot: integer("slot").primaryKey(),
+  routerId: text("router_id").notNull(),
+  agentId: integer("agent_id").notNull(),
+  issuedAt: integer("issued_at").notNull(),
+  epoch: text("epoch").notNull(),
+  state: text("state").notNull()
+});

@@ -85,7 +85,11 @@ type Transaction struct {
 	syncGenerationDirectory func(string) error
 }
 
-func (t Transaction) Apply(ctx context.Context, registry Registry) (err error) {
+func (t Transaction) Apply(ctx context.Context, registry Registry) error {
+	return t.apply(ctx, registry, nil)
+}
+
+func (t Transaction) apply(ctx context.Context, registry Registry, checkCandidate func(Registry, bool) error) (err error) {
 	if t.PreviousDir == "" {
 		t.PreviousDir = filepath.Join(filepath.Dir(t.Store.Path), "previous")
 	}
@@ -139,6 +143,11 @@ func (t Transaction) Apply(ctx context.Context, registry Registry) (err error) {
 		return err
 	}
 	runtimeChanged := !previousOutboundsExists || !nativeDocumentsEqual(previousOutbounds, rendered)
+	if checkCandidate != nil {
+		if err := checkCandidate(previousRegistry, runtimeChanged); err != nil {
+			return err
+		}
+	}
 	if previousRegistryExists && reflect.DeepEqual(previousRegistry, registry) && !runtimeChanged {
 		return nil
 	}

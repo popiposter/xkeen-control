@@ -112,14 +112,17 @@ type SubscriptionRefresher struct {
 	manager *Manager
 	now     func() time.Time
 
-	mu          sync.Mutex
-	entries     map[string]*subscriptionRefreshEntry
-	rescanAt    time.Time
-	initialized bool
-	started     bool
-	stop        context.CancelFunc
-	wait        sync.WaitGroup
-	requested   chan struct{}
+	mu                sync.Mutex
+	entries           map[string]*subscriptionRefreshEntry
+	rescanAt          time.Time
+	initialized       bool
+	started           bool
+	stop              context.CancelFunc
+	wait              sync.WaitGroup
+	requested         chan struct{}
+	tracked           chan trackedRefreshRequest
+	trackedGeneration uint64
+	trackedStatus     TrackedRefreshStatus
 	// window, when set, hands automatic refreshes to the nightly maintenance
 	// window: the loop never fetches by itself, nextRunAt shows the next
 	// window, and RefreshAllNow runs every enabled subscription once.
@@ -137,7 +140,7 @@ func newSubscriptionRefresher(manager *Manager, now func() time.Time) *Subscript
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &SubscriptionRefresher{manager: manager, now: now, entries: make(map[string]*subscriptionRefreshEntry), requested: make(chan struct{}, 1), runAll: make(chan chan struct{})}
+	return &SubscriptionRefresher{manager: manager, now: now, entries: make(map[string]*subscriptionRefreshEntry), requested: make(chan struct{}, 1), tracked: make(chan trackedRefreshRequest, 1), runAll: make(chan chan struct{})}
 }
 
 // SetMaintenanceWindow hands automatic refreshes to the nightly maintenance
@@ -325,6 +328,11 @@ func (r *SubscriptionRefresher) Stop() {
 	r.wait.Wait()
 	r.mu.Lock()
 	r.started = false
+	r.trackedStatus = TrackedRefreshStatus{State: "unknown"}
+	select {
+	case <-r.tracked:
+	default:
+	}
 	r.mu.Unlock()
 }
 
@@ -352,6 +360,8 @@ func (r *SubscriptionRefresher) loop(ctx context.Context) {
 		select {
 		case <-r.requested:
 			r.request(ctx)
+		case request := <-r.tracked:
+			r.runTrackedRefresh(ctx, request)
 		case done := <-r.runAll:
 			r.refreshAll(ctx)
 			close(done)
@@ -398,6 +408,9 @@ func (r *SubscriptionRefresher) loop(ctx context.Context) {
 		case <-r.requested:
 			timer.Stop()
 			r.request(ctx)
+		case request := <-r.tracked:
+			timer.Stop()
+			r.runTrackedRefresh(ctx, request)
 		case done := <-r.runAll:
 			timer.Stop()
 			r.refreshAll(ctx)
@@ -643,6 +656,10 @@ func normalizeAutoRefreshTime(value time.Time) time.Time {
 }
 
 func (m *Manager) refreshSavedSubscription(ctx context.Context, subscriptionID string) (result automaticRefreshResult, resultErr error) {
+	return m.refreshSavedSubscriptionGuarded(ctx, subscriptionID, nil)
+}
+
+func (m *Manager) refreshSavedSubscriptionGuarded(ctx context.Context, subscriptionID string, authorize func() bool) (result automaticRefreshResult, resultErr error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -721,7 +738,28 @@ func (m *Manager) refreshSavedSubscription(ctx context.Context, subscriptionID s
 	if m.beforeCommit != nil && m.beforeCommit(applyContext) != nil {
 		return automaticRefreshResult{}, automaticError(autoRefreshRuntime, true, false)
 	}
-	if err := m.tx.Apply(applyContext, candidate); err != nil {
+	var checkCandidate func(Registry, bool) error
+	if authorize != nil {
+		checkCandidate = func(previous Registry, runtimeChanged bool) error {
+			if !authorize() {
+				return automaticError(autoRefreshAuthority, true, false)
+			}
+			if registryDigest(previous) != baseDigest {
+				return automaticError(autoRefreshStale, true, false)
+			}
+			// Xray exposes a selection, but no proof that it loaded the native
+			// files on disk. A remote refresh must not rewrite or reload them.
+			if runtimeChanged {
+				return errRefreshPanelReview
+			}
+			return nil
+		}
+	}
+	if err := m.tx.apply(applyContext, candidate, checkCandidate); err != nil {
+		var classified *automaticRefreshError
+		if errors.As(err, &classified) || errors.Is(err, errRefreshPanelReview) {
+			return automaticRefreshResult{}, err
+		}
 		if errors.Is(err, ErrNodeRecoveryRequired) || errors.Is(err, ErrRollbackFailed) {
 			m.authority.Block()
 		}
