@@ -22,6 +22,7 @@ type FleetRefresh struct {
 type FleetRefreshHooks struct {
 	Start func(context.Context, func() bool) (uint64, error)
 	Read  func(uint64) FleetRefresh
+	Edit  *FleetSubscriptionEditorHooks
 }
 
 type fleetRefreshRun struct {

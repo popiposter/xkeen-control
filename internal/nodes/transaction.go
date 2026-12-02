@@ -207,6 +207,14 @@ func (t Transaction) apply(ctx context.Context, registry Registry, checkCandidat
 		}
 		return errors.New("native node configuration changed during validation")
 	}
+	if checkCandidate != nil {
+		if err := checkCandidate(currentRegistry, runtimeChanged); err != nil {
+			if intent.Settle() != nil {
+				return errors.Join(ErrNodeRecoveryRequired, err)
+			}
+			return err
+		}
+	}
 	if err = t.savePrevious(previousRegistry, previousRegistryExists, previousOutbounds, previousOutboundsExists); err != nil {
 		return errors.Join(ErrNodeRecoveryRequired, err)
 	}

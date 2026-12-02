@@ -40,10 +40,6 @@ const alertsTab = document.getElementById("tab-alerts");
 const alertsEmpty = document.getElementById("alerts-empty");
 const alertsList = document.getElementById("alerts-list");
 const alertsUnread = document.getElementById("alerts-unread");
-const panelRouteNote = document.getElementById("panel-route-note");
-const panelOrigin = document.getElementById("panel-origin");
-const panelOriginError = document.getElementById("panel-origin-error");
-const subscriptionPanelLink = document.getElementById("open-subscription-panel");
 const alertsReadKey = "xkeen-pilot-alerts-read-v1";
 const countries = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["ru"], { type: "region", fallback: "none" }) : null;
 let currentRequest;
@@ -59,6 +55,8 @@ let applyExpiry;
 let applyNotice;
 let seenAlerts = loadSeenAlerts();
 let activeTab = tabs[0];
+let subscriptionEditor;
+let subscriptionEditorSelection = 0;
 
 const labels = {
   idle: "Чтобы начать, нажмите «Проверить связь» в личном чате с ботом.",
@@ -145,32 +143,25 @@ function showSection(tab) {
     section.panel.hidden = !selected;
   }
   if (alertsOpen) showAlerts();
+  syncSubscriptionEditor();
   window.scrollTo(0, 0);
 }
 
-function openablePanelOrigin(value) {
-  if (!/^https?:\/\/(?:(?:(?:0|[1-9]\d{0,2})\.){3}(?:0|[1-9]\d{0,2})|\[[a-f0-9:]+\])(?::\d{1,5})?\/?$/i.test(value)) return "";
-  let url;
-  try { url = new URL(value); } catch { return ""; }
-  const localIPv4 = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(url.hostname);
-  const localIPv6 = /^\[f[cd][0-9a-f]{2}:/.test(url.hostname);
-  return localIPv4 || localIPv6 ? url.origin : "";
-}
-
-function showSubscriptionPanelLink() {
-  const value = panelOrigin.value.trim();
-  const destination = openablePanelOrigin(value);
-  const invalid = Boolean(value && !destination);
-  panelOriginError.hidden = !invalid;
-  panelOrigin.setAttribute("aria-invalid", String(invalid));
-  subscriptionPanelLink.hidden = !destination;
-  if (destination) subscriptionPanelLink.href = destination;
-  else subscriptionPanelLink.removeAttribute("href");
-}
-
-function clearPanelOrigin() {
-  panelOrigin.value = "";
-  showSubscriptionPanelLink();
+function syncSubscriptionEditor() {
+  const section = document.getElementById("subscription-editor");
+  if (!section) return;
+  const editorOpen = !fleet.hidden && activeTab.id === "subscriptions";
+  if (!editorOpen && !subscriptionEditor) return;
+  const router = editorOpen ? routers.find(item => item.routerId === document.getElementById("router").value) : undefined;
+  const selection = ++subscriptionEditorSelection;
+  subscriptionEditor ??= import("./subscription-editor.js").then(module => module.createSubscriptionEditor(webApp));
+  subscriptionEditor.then(editor => {
+    if (selection === subscriptionEditorSelection) editor.choose(router);
+  }).catch(() => {
+    if (selection === subscriptionEditorSelection && editorOpen) {
+      document.getElementById("editor-status").textContent = "Не удалось открыть редактор. Откройте Mini App заново.";
+    }
+  });
 }
 
 function showPool(members, selected) {
@@ -496,7 +487,6 @@ function showRouter() {
   xray.textContent = observed ? (router.xrayRunning ? "Работает" : "Процесс не обнаружен") : "Нет данных";
   if (observed && router.connection !== "online") xray.textContent += " на момент снимка";
   routerTime.textContent = observed ? new Date(observed * 1000).toLocaleString("ru-RU") : "Ожидается";
-  panelRouteNote.textContent = `Подключитесь к сети роутера «${router?.alias ?? ""}». Ссылки подписок вводятся в его локальной панели.`;
   const members = router?.pool ?? [];
   const healthy = members.filter(member => member.state === "up").length;
   const observedCount = members.filter(member => member.state !== "unobserved").length;
@@ -514,6 +504,7 @@ function showRouter() {
   showApply(router);
   showSubscriptions(router);
   subscriptionsEmpty.hidden = !subscriptionsPanel.hidden;
+  syncSubscriptionEditor();
 }
 
 function showFleet(results) {
@@ -528,11 +519,7 @@ function showFleet(results) {
     choice.append(option);
   }
   if (routers.some(router => router.routerId === selected)) choice.value = selected;
-  if (choice.value !== selected) clearPanelOrigin();
-  choice.onchange = () => {
-    clearPanelOrigin();
-    showRouter();
-  };
+  choice.onchange = showRouter;
   fleet.hidden = false;
   pilotTitle.hidden = true;
   status.textContent = "";
@@ -544,7 +531,6 @@ function hideFleet() {
   routers = [];
   fleet.hidden = true;
   pilotTitle.hidden = false;
-  clearPanelOrigin();
   showSection(tabs[0]);
   showAlerts();
 }
@@ -643,7 +629,6 @@ if (!webApp?.initData || typeof webApp.Serverless?.call !== "function") {
     subscriptionTarget = undefined;
   });
   refresh.addEventListener("click", load);
-  panelOrigin.addEventListener("input", showSubscriptionPanelLink);
   tabs.forEach((tab, index) => {
     tab.button.addEventListener("click", () => showSection(tab));
     tab.button.addEventListener("keydown", event => {

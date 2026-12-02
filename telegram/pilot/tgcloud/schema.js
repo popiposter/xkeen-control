@@ -52,3 +52,22 @@ export const fleetApplyRequest = table("fleet_apply_request", {
   issuedAt: integer("issued_at").notNull(),
   state: text("state").notNull()
 });
+
+export const fleetSubscriptionEditor = table("fleet_subscription_editor", {
+  slot: integer("slot").primaryKey(),
+  routerId: text("router_id").notNull(),
+  agentId: integer("agent_id").notNull(),
+  ownerId: integer("owner_id").notNull(),
+  observedAt: integer("observed_at").notNull(),
+  receivedAt: integer("received_at").notNull(),
+  messageId: integer("message_id").notNull(),
+  epoch: text("epoch").notNull(),
+  fingerprint: text("fingerprint").notNull(),
+  inventory: text("inventory").notNull(),
+  seen: text("seen").notNull().default("[]"),
+  requestId: text("request_id"),
+  requestExpiresAt: integer("request_expires_at"),
+  confirmIssuedAt: integer("confirm_issued_at"),
+  phase: text("phase"),
+  result: text("result")
+});

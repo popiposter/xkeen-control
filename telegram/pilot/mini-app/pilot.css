@@ -53,7 +53,7 @@ h3 { font-size: .92rem; }
 .topbar, .router-header, .pool-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 .topbar { padding-bottom: .75rem; border-bottom: 1px solid var(--line); }
 
-button, select, input, .panel-link {
+button, select, input:not([type="checkbox"]) {
   min-height: 44px;
   padding: .45rem .75rem;
   border: 1px solid var(--line);
@@ -65,10 +65,10 @@ button, select, input, .panel-link {
   font-weight: 650;
   transition: background-color 160ms ease, border-color 160ms ease;
 }
-button, select, .panel-link { cursor: pointer; }
+button, select { cursor: pointer; }
 button:disabled { color: var(--muted); cursor: default; }
-button:enabled:hover, select:hover, .panel-link:hover { border-color: var(--accent); background: var(--selection); }
-:is(button, select, input, .panel-link, [role="tabpanel"]):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+button:enabled:hover, select:hover { border-color: var(--accent); background: var(--selection); }
+:is(button, select, input, [role="tabpanel"]):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .refresh { display: inline-flex; flex: none; align-items: center; gap: .48rem; color: var(--accent); }
 .refresh-symbol { position: relative; width: .71rem; height: .71rem; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; }
 .refresh-symbol::after { content: ""; position: absolute; top: -.1rem; right: -.11rem; border: .19rem solid transparent; border-right-color: currentColor; transform: rotate(38deg); }
@@ -151,10 +151,14 @@ button:enabled:hover, select:hover, .panel-link:hover { border-color: var(--acce
 
 .subscription-editor { display: grid; gap: .55rem; margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 .subscription-editor label { font-size: .83rem; font-weight: 650; }
-.subscription-editor input { width: min(100%, 22rem); }
-.subscription-editor [aria-invalid="true"] { border-color: var(--down); }
-#panel-origin-error { color: var(--down); }
-.panel-link { display: inline-flex; align-items: center; justify-self: start; color: var(--accent); text-decoration: none; }
+.editor-fields { display: grid; gap: .55rem; }
+.editor-fields :is(input, select) { width: 100%; }
+.editor-fields button, #editor-abort { justify-self: start; }
+.editor-preview { display: grid; gap: .65rem; padding: .8rem; border: 1px solid var(--line); border-radius: .85rem; background: var(--surface); }
+#editor-runtime-warning { color: var(--warn); font-size: .85rem; }
+#editor-missing-label { display: flex; align-items: center; gap: .45rem; min-height: 44px; }
+#editor-missing { accent-color: var(--accent); }
+#editor-status[data-error="true"] { color: var(--down); }
 #subscriptions-empty { margin-top: .5rem; }
 #quality-status, #subscriptions-status, dialog p { margin: .5rem 0 .7rem; color: var(--muted); font-size: .85rem; }
 .subscription-counts { margin: .45rem 0 .75rem; padding: 0; list-style: none; font-size: .84rem; }
@@ -195,4 +199,4 @@ dialog form { display: flex; justify-content: end; flex-wrap: wrap; gap: .5rem; 
   .apply-member-detail { gap: .15rem .4rem; }
 }
 @media (max-width: 22rem) { .router-header { flex-wrap: wrap; } .connection { margin-bottom: 0; } }
-@media (prefers-reduced-motion: reduce) { button, select, input, .panel-link { transition: none; } }
+@media (prefers-reduced-motion: reduce) { button, select, input { transition: none; } }

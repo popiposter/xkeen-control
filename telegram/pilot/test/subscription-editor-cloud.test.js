@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import {
+  subscriptionEditorReportPrefix, subscriptionEditorStore, validSubscriptionEditorInput
+} from "../tgcloud/lib/subscriptionEditor.js";
+
+const now = 1_800_000_000;
+const owner = 42;
+const home = { routerId: "home-test", agentBotId: 103 };
+const away = { routerId: "away-test", agentBotId: 104 };
+const epoch = "a".repeat(32);
+const fingerprint = "b".repeat(64);
+const requestId = "1".repeat(32);
+const secondId = "2".repeat(32);
+const ref = "c".repeat(32);
+const prefix = "xkeen-subscription-editor-v1:";
+const header = "eyJhbGciOiJSU0EtT0FFUC0yNTYiLCJlbmMiOiJBMjU2R0NNIn0";
+
+function envelope(bytes = 16) {
+  return [header, "A".repeat(342), "A".repeat(16), Buffer.alloc(bytes).toString("base64url"), "A".repeat(22)].join(".");
+}
+
+function message(pair, when, messageId, fields = {}) {
+  const report = { routerId: pair.routerId, observedAt: when, epoch, fingerprint, subscriptions: [], ...fields };
+  return { date: when, message_id: messageId, chat: { id: pair.agentBotId, type: "private" },
+    from: { id: pair.agentBotId, is_bot: true }, text: subscriptionEditorReportPrefix + JSON.stringify(report) };
+}
+
+function fixture(t, migrated = true) {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  if (migrated) sqlite.exec(`CREATE TABLE fleet_subscription_editor (
+    slot INTEGER PRIMARY KEY, router_id TEXT NOT NULL, agent_id INTEGER NOT NULL, owner_id INTEGER NOT NULL,
+    observed_at INTEGER NOT NULL, received_at INTEGER NOT NULL, message_id INTEGER NOT NULL,
+    epoch TEXT NOT NULL, fingerprint TEXT NOT NULL, inventory TEXT NOT NULL, seen TEXT NOT NULL DEFAULT '[]',
+    request_id TEXT, request_expires_at INTEGER, confirm_issued_at INTEGER, phase TEXT, result TEXT)`);
+  const db = {
+    run(sql, params) { return { rowsAffected: sqlite.prepare(sql).run(params).changes }; },
+    all(sql, params) { return params ? sqlite.prepare(sql).all(params) : sqlite.prepare(sql).all(); }
+  };
+  const sends = [];
+  const api = { async sendMessage(request) {
+    sends.push(request);
+    return { chat: { id: request.chat_id, type: "private" } };
+  } };
+  return { db, sends, api, store: subscriptionEditorStore(db, [home, away], owner) };
+}
+
+function preview(overrides = {}) {
+  return { routerId: home.routerId, action: "preview", requestId, epoch, expiresAt: now + 180,
+    envelope: envelope(), ...overrides };
+}
+
+function confirmation(overrides = {}) {
+  return { routerId: home.routerId, action: "confirm", requestId, epoch, expiresAt: now + 120,
+    ref, acceptMissing: true, ...overrides };
+}
+
+function result(fields = {}) {
+  return { requestId, state: "preview", ref, expiresAt: now + 120,
+    added: 2, updated: 3, removed: 1, runtimeChanged: true, ...fields };
+}
+
+function status(pair = home) { return { routerId: pair.routerId, action: "status" }; }
+
+test("closed editor input validates the fixed JWE shape and exact typed confirmation", () => {
+  assert.equal(validSubscriptionEditorInput(preview({ envelope: envelope(4608) }), now), true);
+  assert.equal(validSubscriptionEditorInput(confirmation(), now), true);
+  assert.equal(validSubscriptionEditorInput({ ...status(), action: "cancel", requestId }, now), true);
+  for (const invalid of [
+    preview({ expiresAt: now + 181 }), preview({ expiresAt: now }), preview({ requestId: requestId + "\n" }),
+    preview({ envelope: envelope(4609) }), preview({ envelope: envelope().replace(header, "AA") }),
+    preview({ envelope: envelope().slice(0, -1) + "B" }), preview({ envelope: "https://synthetic.invalid/" }),
+    { ...preview(), url: "https://synthetic.invalid/" }, confirmation({ acceptMissing: 1 }),
+    { ...status(), epoch }, { ...status(), action: "cancel", requestId, epoch }
+  ]) assert.equal(validSubscriptionEditorInput(invalid, now), false);
+});
+
+test("standalone inventory fails closed before migration and for old, foreign or over-budget reports", async t => {
+  const old = fixture(t, false);
+  await old.store.receive(message(home, now, 1), now);
+  assert.deepEqual(await old.store.request(old.api, status(), now), { state: "unavailable" });
+  assert.deepEqual(await old.store.request(old.api, preview(), now), { state: "unavailable" });
+  const { db, api, store } = fixture(t);
+  const safe = ["sub-" + "1".repeat(24), "Резерв", true];
+  const hidden = ["legacy_identifier", "vless://synthetic", false];
+  const inventory = { subscriptions: [safe, hidden] };
+  const wrongSender = message(away, now, 1, { routerId: home.routerId });
+  const wrongChat = { ...message(home, now, 1, inventory), chat: { id: away.agentBotId, type: "private" } };
+  const bad = [wrongSender, wrongChat, { ...message(home, now, 1), forward_origin: {} },
+    message(home, now - 121, 1), message(home, now, 1, { ...inventory, url: "https://synthetic.invalid/" }),
+    message(home, now, 1, { subscriptions: [safe, safe] }),
+    message(home, now, 1, { subscriptions: [["bad\n", "Sample", true]] }),
+    message(home, now, 1, { subscriptions: Array.from({ length: 32 }, (_, i) =>
+      [String(i).padStart(64, "0"), "Ф".repeat(24), false]) }),
+    message(home, now, 1, { result: { ...result(), debug: "hidden" } })];
+  for (const input of bad) await store.receive(input, now);
+  assert.equal(db.all("SELECT * FROM fleet_subscription_editor").length, 0);
+  await store.receive(message(home, now, 2, inventory), now);
+  await store.receive(message(away, now + 1, 1), now + 1);
+  await store.receive(message(home, now + 2, 1), now + 2);
+  await store.receive(message(home, now - 1, 3), now + 2);
+  assert.deepEqual(await store.request(api, status(), now + 2), {
+    state: "ready", routerId: home.routerId, epoch, fingerprint, subscriptions: [
+      { id: safe[0], name: safe[1], hasFallback: true }, { id: hidden[0], name: "", hasFallback: false }
+    ], result: undefined
+  });
+  assert.deepEqual((await store.request(api, status(away), now + 2)).subscriptions, []);
+  assert.deepEqual(await store.request(api, status(), now + 121), { state: "unavailable" });
+  assert.deepEqual(await subscriptionEditorStore(db, [home], owner + 1).request(api, status(), now + 2),
+    { state: "unavailable" });
+  assert.deepEqual(await subscriptionEditorStore(db, [{ ...home, agentBotId: 105 }], owner)
+    .request(api, status(), now + 2), { state: "unavailable" });
+  const maxInventory = Array.from({ length: 32 }, (_, i) => [String(i).padStart(64, "0"), "", false]);
+  await store.receive(message(home, now + 3, 3, { subscriptions: maxInventory }), now + 3);
+  assert.equal((await store.request(api, status(), now + 3)).subscriptions.length, 32);
+});
+
+test("claims one preview and one exact confirmation, and reconciles ambiguous Bot API delivery", async t => {
+  const { api, db, sends, store } = fixture(t);
+  await store.receive(message(home, now, 1), now);
+  await store.receive(message(away, now, 1), now);
+  const draft = preview({ envelope: envelope(4608) });
+  const attempts = await Promise.all([store.request(api, draft, now), store.request(api, draft, now)]);
+  assert.deepEqual(attempts.map(({ state }) => state).sort(), ["requested", "unavailable"]);
+  assert.equal(sends.length, 2);
+  const decoded = sends.map(({ chat_id, text }) => {
+    assert.equal(chat_id, home.agentBotId);
+    assert.ok(text.startsWith(prefix) && text.length <= 4096);
+    return JSON.parse(text.slice(prefix.length));
+  });
+  assert.deepEqual(decoded.map(({ payload, ...value }) => value), [1, 2].map(part => ({
+    routerId: home.routerId, action: "preview", requestId, issuedAt: now, expiresAt: now + 180, epoch, part, parts: 2
+  })));
+  assert.equal(decoded.map(value => value.payload).join(""), draft.envelope);
+  assert.equal(decoded[0].payload.length, 3400);
+  assert.ok(!JSON.stringify(db.all("SELECT * FROM fleet_subscription_editor")).includes(header));
+  await store.receive(message(home, now + 1, 2, { result: result({ requestId: secondId }) }), now + 1);
+  assert.equal((await store.request(api, status(), now + 1)).result.state, "requested");
+  const summary = result();
+  await store.receive(message(home, now + 2, 3, { result: summary }), now + 2);
+  assert.deepEqual((await store.request(api, status(), now + 2)).result, summary);
+  for (const invalid of [confirmation({ routerId: away.routerId }), confirmation({ requestId: secondId }),
+    confirmation({ expiresAt: now + 90 }), confirmation({ ref: "d".repeat(32) }),
+    confirmation({ acceptMissing: false }), confirmation({ epoch: "e".repeat(32) })]) {
+    assert.deepEqual(await store.request(api, invalid, now + 3), { state: "unavailable" });
+  }
+  const ambiguous = { async sendMessage(request) { sends.push(request); throw new Error("fixture timeout"); } };
+  const confirms = await Promise.all([1, 2].map(() => store.request(ambiguous, confirmation(), now + 3)));
+  assert.deepEqual(confirms.map(({ state }) => state).sort(), ["unavailable", "unknown"]);
+  assert.equal(sends.length, 3);
+  assert.deepEqual(JSON.parse(sends.at(-1).text.slice(prefix.length)), { ...confirmation(), issuedAt: now + 3 });
+  const cancelled = await store.request(api, { ...status(), action: "cancel", requestId }, now + 4);
+  assert.deepEqual(cancelled.result, { requestId, state: "unknown" });
+  await store.receive(message(home, now + 4, 4, { result: { requestId, state: "accepted" } }), now + 4);
+  assert.deepEqual((await store.request(api, status(), now + 4)).result, { requestId, state: "accepted" });
+  await store.receive(message(home, now + 5, 5), now + 5);
+  assert.deepEqual((await store.request(api, status(), now + 5)).result, { requestId, state: "accepted" });
+  await store.receive(message(home, now + 6, 6, { result: { requestId, state: "saved" } }), now + 6);
+  await store.receive(message(home, now + 7, 7, { result: { requestId, state: "accepted" } }), now + 7);
+  assert.deepEqual((await store.request(api, status(), now + 7)).result, { requestId, state: "saved" });
+  assert.deepEqual(await store.request(api, preview(), now + 7), { state: "unavailable" });
+  assert.equal((await store.request(api, preview({ requestId: secondId }), now + 7)).state, "requested");
+});
+
+test("cancellation stops a later fragment and preserves the replay fence", async t => {
+  const { api, sends, store } = fixture(t);
+  await store.receive(message(home, now, 1), now);
+  const cancel = { ...status(), action: "cancel", requestId };
+  const delayed = { async sendMessage(input) {
+    sends.push(input);
+    assert.deepEqual(await store.request(api, cancel, now + 1), { state: "cancelled", requestId });
+    return { chat: { id: input.chat_id, type: "private" } };
+  } };
+  assert.deepEqual(await store.request(delayed, preview({ envelope: envelope(4608) }), now), { state: "unavailable" });
+  assert.equal(sends.length, 1);
+  assert.deepEqual(await store.request(api, preview(), now + 2), { state: "unavailable" });
+  await store.receive(message(home, now + 2, 2, { result: result() }), now + 2);
+  assert.equal((await store.request(api, status(), now + 2)).result, undefined);
+  assert.equal((await store.request(api, preview({ requestId: secondId }), now + 3)).state, "requested");
+  const [command] = sends.slice(-1);
+  assert.equal(JSON.parse(command.text.slice(prefix.length)).parts, 1);
+});
+
+test("wrong Bot API chat stops a two-part request, and new router epochs invalidate previews", async t => {
+  const { api, sends, store } = fixture(t);
+  await store.receive(message(home, now, 1), now);
+  const displaced = { async sendMessage(input) {
+    sends.push(input);
+    return { chat: { id: away.agentBotId, type: "private" } };
+  } };
+  assert.equal((await store.request(displaced, preview({ envelope: envelope(4608) }), now)).state, "unknown");
+  assert.equal(sends.length, 1);
+  assert.deepEqual(await store.request(api, preview({ requestId: secondId }), now + 1), { state: "unavailable" });
+  await store.receive(message(home, now + 2, 2, { result: result() }), now + 2);
+  assert.equal((await store.request(api, status(), now + 2)).result.state, "preview");
+  const nextEpoch = "e".repeat(32);
+  await store.receive(message(home, now + 3, 3, { epoch: nextEpoch, fingerprint: "f".repeat(64) }), now + 3);
+  await store.receive(message(home, now + 3, 2, { result: result() }), now + 3);
+  assert.deepEqual(await store.request(api, confirmation(), now + 3), { state: "unavailable" });
+  const statusAfterRotation = await store.request(api, status(), now + 3);
+  assert.equal(statusAfterRotation.epoch, nextEpoch);
+  assert.equal(statusAfterRotation.result, undefined);
+});
+
+test("the router preview can extend confirmation time without extending the encrypted draft lifetime", async t => {
+  const { api, store } = fixture(t);
+  await store.receive(message(home, now, 1), now);
+  assert.equal((await store.request(api, preview(), now)).state, "requested");
+  const firstObservation = now + 178;
+  const lateReceipt = now + 182;
+  const summary = result({ expiresAt: firstObservation + 180 });
+  await store.receive(message(home, firstObservation, 2, { result: { ...summary, expiresAt: summary.expiresAt + 1 } }), lateReceipt);
+  await store.receive(message(home, firstObservation, 3, { result: summary }), lateReceipt);
+  assert.deepEqual((await store.request(api, status(), lateReceipt)).result, summary);
+  assert.deepEqual(await store.request(api, preview({ requestId: secondId, expiresAt: lateReceipt + 180 }), lateReceipt),
+    { state: "unavailable" });
+  assert.equal((await store.request(api, confirmation({ expiresAt: summary.expiresAt }), lateReceipt)).state, "requested");
+});
+
+test("a bounded replay ledger prunes expired cancelled claims without losing recent ones", async t => {
+  const { api, db, store } = fixture(t);
+  await store.receive(message(home, now, 1), now);
+  for (let i = 1; i <= 8; i++) {
+    const requestId = i.toString(16).repeat(32);
+    assert.equal((await store.request(api, preview({ requestId }), now)).state, "requested");
+    assert.equal((await store.request(api, { ...status(), action: "cancel", requestId }, now)).state, "cancelled");
+  }
+  assert.equal((await store.request(api, preview({ requestId: "9".repeat(32) }), now)).state, "unavailable");
+  assert.equal(JSON.parse(db.all("SELECT seen FROM fleet_subscription_editor")[0].seen).length, 8);
+  const after = now + 180;
+  await store.receive(message(home, after, 2), after);
+  assert.equal((await store.request(api, preview({ requestId: "9".repeat(32), expiresAt: after + 180 }), after)).state, "requested");
+  assert.equal(JSON.parse(db.all("SELECT seen FROM fleet_subscription_editor")[0].seen).length, 1);
+});

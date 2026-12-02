@@ -429,6 +429,10 @@ func main() {
 			StartApply: qualityService.StartTrackedApply,
 			ReadApply:  qualityService.ReadTrackedApply,
 		}, notifications.FleetRefreshHooks{
+			Edit: &notifications.FleetSubscriptionEditorHooks{
+				List: nodeManager.SubscriptionEditorRows, Preview: nodeManager.PreviewSubscriptionEditor,
+				Apply: nodeManager.ApplySubscriptionEditor, Cancel: nodeManager.Cancel,
+			},
 			Start: subscriptionRefresher.StartTrackedRefresh,
 			Read: func(generation uint64) notifications.FleetRefresh {
 				status := subscriptionRefresher.ReadTrackedRefresh(generation)

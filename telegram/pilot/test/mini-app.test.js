@@ -13,7 +13,6 @@ function openApp(webApp, localStorage) {
       dataset: {},
       style: { setProperty() {} },
       setAttribute(name, value) { this[name] = value; },
-      removeAttribute(name) { delete this[name]; },
       addEventListener(event, handler) { this[event] = handler; },
       focus() { this.focused = true; },
       append(...children) { if (!this.children.length) this.value = children[0].value; this.children.push(...children); },
@@ -79,10 +78,6 @@ function openApp(webApp, localStorage) {
       showModal() { this.open = true; }
     },
     "subscriptions-confirm-title": {},
-    "panel-route-note": {},
-    "panel-origin": container(),
-    "panel-origin-error": { hidden: true },
-    "open-subscription-panel": { ...container(), hidden: true },
     refresh: {
       disabled: true,
       addEventListener(event, handler) { this[event] = handler; }
@@ -97,7 +92,6 @@ function openApp(webApp, localStorage) {
   runInNewContext(source, {
     window: { Telegram: webApp && { WebApp: webApp }, localStorage, scrollTo() {} },
     document: { documentElement: { dataset: {} }, getElementById: id => elements[id], createElement: container },
-    URL,
     setTimeout(handler) {
       const id = nextTimer++;
       timers.set(id, handler);
@@ -157,56 +151,6 @@ test("bottom navigation keeps the selected router while the bell shows and reads
   view.refresh.click();
   assert.equal(view.router.value, "remote-fixture");
   assert.equal(openApp(app, storage)["alerts-unread"].hidden, true);
-});
-
-test("the subscription editor handoff accepts only a private browser destination", () => {
-  const methods = [];
-  const view = openApp({
-    initData: "synthetic", ready() {},
-    Serverless: {
-      call(method, _input, reply) {
-        methods.push(method);
-        reply(null, { routers: [
-          { routerId: "home-fixture", alias: "Дом" },
-          { routerId: "remote-fixture", alias: "Дача" }
-        ] });
-      }
-    }
-  });
-  view["tab-subscriptions"].click();
-  assert.equal(view["section-subscriptions"].hidden, false);
-  assert.equal(view["subscriptions-empty"].hidden, false);
-  assert.match(view["panel-route-note"].textContent, /«Дом»/);
-  const input = view["panel-origin"];
-  const link = view["open-subscription-panel"];
-  for (const hostile of [
-    "https://provider.test/subscription?token=fixture",
-    "http://192.168.10.1:8787/path",
-    "http://192.168.10.1:8787/?token=fixture",
-    "http://192.168.10.1.evil.test",
-    "http://user:pass@192.168.10.1",
-    "http://172.32.0.1",
-    "http://[fe80::1]",
-    "http://10.1"
-  ]) {
-    input.value = hostile;
-    input.input();
-    assert.equal(link.hidden, true);
-    assert.equal(view["panel-origin-error"].hidden, false);
-  }
-  for (const origin of ["http://192.168.10.1:8787", "https://172.16.0.1", "https://[fd00::1]:8787"]) {
-    input.value = origin;
-    input.input();
-    assert.equal(link.href, origin);
-    assert.equal(link.hidden, false);
-  }
-  view.router.value = "remote-fixture";
-  view.router.onchange();
-  assert.match(view["panel-route-note"].textContent, /«Дача»/);
-  assert.equal(input.value, "");
-  assert.equal(link.hidden, true);
-  assert.equal(link.href, undefined);
-  assert.deepEqual(methods, ["getRouter"]);
 });
 
 test("subscription refresh confirms the chosen router and renders its distinct outcome", () => {

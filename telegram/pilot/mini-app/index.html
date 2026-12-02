@@ -86,14 +86,50 @@
             <button id="start-subscriptions" type="button" disabled>Обновить подписки</button>
           </div>
         </section>
-        <section class="subscription-editor">
-          <h2>Добавление и редактирование</h2>
-          <p id="panel-route-note" class="section-note"></p>
-          <p class="section-note">В панели выберите Nodes → Add subscription или Nodes → Subscriptions → Edit.</p>
-          <label for="panel-origin">Локальный адрес панели</label>
-          <input id="panel-origin" type="url" autocomplete="off" spellcheck="false" placeholder="http://192.168.0.1:8787" aria-describedby="panel-origin-error">
-          <p id="panel-origin-error" class="section-note" aria-live="polite" hidden>Введите адрес панели с локальным IP, без пути и параметров.</p>
-          <a id="open-subscription-panel" class="panel-link" target="_blank" rel="noopener noreferrer" hidden>Открыть панель роутера</a>
+        <section id="subscription-editor" class="subscription-editor" aria-labelledby="subscription-editor-title">
+          <h2 id="subscription-editor-title">Добавление и редактирование</h2>
+          <p id="editor-status" class="section-note" role="status">Загружаем состояние редактора…</p>
+          <div id="editor-enrollment" class="editor-fields" hidden>
+            <label for="editor-public-key">Проверенный открытый ключ роутера</label>
+            <input id="editor-public-key" type="text" autocomplete="off" spellcheck="false">
+            <button id="editor-enroll" type="button">Привязать ключ</button>
+          </div>
+          <form id="editor-form" class="editor-fields" hidden autocomplete="off">
+            <label for="editor-subscription">Подписка</label>
+            <select id="editor-subscription"></select>
+            <label for="editor-name">Название</label>
+            <input id="editor-name" type="text" maxlength="128" autocomplete="off">
+            <label for="editor-url">Основная ссылка HTTPS</label>
+            <input id="editor-url" type="password" maxlength="2048" autocomplete="off" spellcheck="false">
+            <label for="editor-fallback-mode">Резервная ссылка</label>
+            <select id="editor-fallback-mode">
+              <option value="keep">Оставить как есть</option>
+              <option value="replace">Указать новую</option>
+              <option value="clear">Удалить сохранённую</option>
+            </select>
+            <div id="editor-fallback-field" class="editor-fields" hidden>
+              <label for="editor-fallback">Новая резервная ссылка HTTPS</label>
+              <input id="editor-fallback" type="password" maxlength="2048" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="quality-actions">
+              <button id="editor-prepare" type="submit">Предпросмотр подписки</button>
+              <button id="editor-forget" type="button">Сменить ключ</button>
+            </div>
+          </form>
+          <section id="editor-preview" class="editor-preview" aria-labelledby="editor-preview-title" hidden>
+            <h3 id="editor-preview-title"></h3>
+            <p id="editor-preview-counts"></p>
+            <p id="editor-runtime-warning" hidden>При сохранении Xray перезапустится. Связь с VPN и Mini App может прерваться.</p>
+            <label id="editor-missing-label" for="editor-missing" hidden>
+              <input id="editor-missing" type="checkbox">
+              Согласен убрать отсутствующие узлы
+            </label>
+            <div class="quality-actions">
+              <button id="editor-save" type="button" disabled>Сохранить подписку</button>
+              <button id="editor-cancel" type="button">Отмена</button>
+            </div>
+          </section>
+          <button id="editor-abort" type="button" hidden>Отменить предпросмотр</button>
         </section>
       </section>
       <section id="section-alerts" class="alerts" role="tabpanel" aria-labelledby="tab-alerts" tabindex="0" hidden>

@@ -28,6 +28,8 @@ type fleetAuthority struct {
 	AllowAlerts   bool   `json:"allowAlerts,omitempty"`
 	AllowRefresh  bool   `json:"allowSubscriptionRefresh,omitempty"`
 	AllowApply    bool   `json:"allowPoolApply,omitempty"`
+	AllowEdit     bool   `json:"allowSubscriptionEdit,omitempty"`
+	EditorUserID  int64  `json:"subscriptionEditorUserId,omitempty"`
 	modifiedAt    int64
 }
 
@@ -57,6 +59,11 @@ func readFleetAuthority(path string) (fleetAuthority, bool) {
 	}
 	if _, ok := object["allowPoolApply"]; ok {
 		fields = append(fields, "allowPoolApply")
+	}
+	for _, field := range []string{"allowSubscriptionEdit", "subscriptionEditorUserId"} {
+		if _, ok := object[field]; ok {
+			fields = append(fields, field)
+		}
 	}
 	if _, err := DecodeObject(data, fields...); err != nil {
 		return value, false
@@ -130,6 +137,7 @@ func runFleet(ctx context.Context, path string, t *telegram, observe func(contex
 	timer := time.NewTimer(jitter)
 	defer timer.Stop()
 	var reviewer fleetReviewer
+	defer reviewer.closeSubscriptionEditor()
 	for {
 		select {
 		case <-ctx.Done():
@@ -161,6 +169,7 @@ func runFleet(ctx context.Context, path string, t *telegram, observe func(contex
 		}
 		cancel()
 		retry := t.sendFleet(ctx, value, snapshot)
+		retry = max(retry, reviewer.sendSubscriptionEditorReport(ctx, value, refresh.Edit, t))
 		next := time.Minute + jitter
 		if retry > next {
 			next = retry
