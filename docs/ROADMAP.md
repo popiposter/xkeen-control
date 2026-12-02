@@ -6,12 +6,12 @@ This is the current sequencing/status authority. Issues contain detailed task co
 
 Signed stable [v0.4.32](RELEASES.md) is published from independently reviewed
 source `fb1d1debc8b55c753b18d56583591f6e476c4b58` and installed-verified on
-KN1810. The private Telegram Mini App shows fresh read-only snapshots from
+KN1810 and KN1811. The private Telegram Mini App shows fresh read-only snapshots from
 both routers, with names, countries and latency for six available nodes each.
 One bounded Mini App measurement on KN1810 tested 18 speed candidates and
 returned 17 successful results (45 MiB). The v0.4.32 ranking adds names and
-country hints to new results. KN1811 installation and a live named result remain
-open in [#255](https://github.com/popiposter/xkeen-control/issues/255).
+country hints to new results. A live named result remains open in
+[#255](https://github.com/popiposter/xkeen-control/issues/255).
 
 ### Most recent subscription qualification (2026-11-29)
 
