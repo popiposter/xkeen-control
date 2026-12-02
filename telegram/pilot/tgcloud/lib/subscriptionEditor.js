@@ -24,8 +24,8 @@ function hex32(value) {
   return typeof value === "string" && value.length === 32 && /^[0-9a-f]{32}$/.test(value);
 }
 
-function absoluteExpiry(value, now) {
-  return validId(value) && value > now && value <= now + previewTTL;
+function absoluteExpiry(value, now, allowance) {
+  return validId(value) && value > now && value <= now + previewTTL + allowance;
 }
 
 function base64url(value) {
@@ -55,7 +55,10 @@ export function validSubscriptionEditorInput(input, now) {
   if (!hex32(input.requestId)) return false;
   root.push("requestId");
   if (input.action === "cancel") return exact(input, root);
-  if (!hex32(input.epoch) || !absoluteExpiry(input.expiresAt, now)) return false;
+  // Only a router-issued confirmation can carry the already admitted skew.
+  // The SQL claim must still match its exact deadline from the router.
+  const allowance = input.action === "confirm" ? futureSkew : 0;
+  if (!hex32(input.epoch) || !absoluteExpiry(input.expiresAt, now, allowance)) return false;
   root.push("epoch", "expiresAt");
   if (input.action === "preview") return exact(input, [...root, "envelope"]) && validEnvelope(input.envelope);
   return input.action === "confirm" && exact(input, [...root, "ref", "acceptMissing"]) &&
