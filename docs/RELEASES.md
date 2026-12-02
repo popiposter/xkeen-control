@@ -22,10 +22,13 @@ binary reported the exact stable version and source under emulation.
 | linux/mipsle soft-float | 19,267,775 | `0be3fb7aa3aca68dc58d7076b03f2bd7713b48f0fc611b42b7f2aa29473070df` |
 
 The compatible Telegram receiver and Mini App were deployed first. Served
-assets matched the reviewed files. The authenticated Mini App opened the empty
-notification feed and displayed six available pool nodes from each existing
-v0.4.32 sender. Hardware installation, per-router activation and receipt of a
-live event remain open in [#255](https://github.com/popiposter/xkeen-control/issues/255).
+assets matched the reviewed files. KN1811 and KN1810 reached
+`installed-verified` with the signed ARM64 and MIPS binaries, respectively.
+Both retained their previous release. Xray process identities, native files and
+node registries matched their pre-update baselines. Both routers enabled
+`allowAlerts` and continued reporting to the authenticated Mini App. The
+separate chat-notification settings matched the baselines. Receipt of a
+natural live event remains open in [#255](https://github.com/popiposter/xkeen-control/issues/255).
 
 ## Historical stable 0.4.32
 
