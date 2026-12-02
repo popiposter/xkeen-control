@@ -5,14 +5,14 @@ import { test } from "node:test";
 
 const source = await readFile(new URL("../mini-app/pilot.js", import.meta.url), "utf8");
 
-function openApp(webApp) {
+function openApp(webApp, localStorage) {
   function container() {
     return {
       value: "",
       children: [],
       dataset: {},
       style: { setProperty() {} },
-      setAttribute() {},
+      setAttribute(name, value) { this[name] = value; },
       append(...children) { if (!this.children.length) this.value = children[0].value; this.children.push(...children); },
       replaceChildren() { this.children = []; this.value = ""; }
     };
@@ -20,6 +20,11 @@ function openApp(webApp) {
   const elements = {
     status: { textContent: "" },
     timestamp: { hidden: true },
+    "alerts-toggle": { ...container(), addEventListener(event, handler) { this[event] = handler; } },
+    alerts: { hidden: true },
+    "alerts-empty": {},
+    "alerts-list": container(),
+    "alerts-unread": {},
     fleet: { hidden: true },
     "pilot-title": { hidden: false },
     router: container(),
@@ -50,7 +55,7 @@ function openApp(webApp) {
   const timers = new Map();
   let nextTimer = 1;
   runInNewContext(source, {
-    window: { Telegram: webApp && { WebApp: webApp } },
+    window: { Telegram: webApp && { WebApp: webApp }, localStorage },
     document: { documentElement: { dataset: {} }, getElementById: id => elements[id], createElement: container },
     setTimeout(handler) {
       const id = nextTimer++;
@@ -66,6 +71,37 @@ test("standalone page requires an authenticated Telegram launch", () => {
   const { status, refresh } = openApp(undefined);
   assert.match(status.textContent, /из личного меню/);
   assert.equal(refresh.disabled, true);
+});
+
+test("notification bell combines both routers and remembers read events", () => {
+  const saved = new Map();
+  const storage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
+  const app = {
+    initData: "synthetic",
+    ready() {},
+    Serverless: {
+      call(_name, _input, reply) {
+        reply(null, { routers: [
+          { routerId: "home-fixture", alias: "Дом", connection: "online",
+            alerts: [{ kind: "release", version: "0.4.32", at: 1_800_000_000 }] },
+          { routerId: "remote-fixture", alias: "Дача", connection: "online",
+            alerts: [{ kind: "maintenance", state: "attention", subscriptionsFailed: 2, at: 1_800_000_060 }] }
+        ] });
+      }
+    }
+  };
+  const view = openApp(app, storage);
+  assert.equal(view.alerts.hidden, true);
+  assert.equal(view["alerts-unread"].textContent, "2");
+  view["alerts-toggle"].click();
+  assert.equal(view.alerts.hidden, false);
+  assert.equal(view["alerts-unread"].hidden, true);
+  const [first, second] = view["alerts-list"].children;
+  assert.match(first.children[0].textContent, /с замечаниями/);
+  assert.match(first.children[1].textContent, /^Дача/);
+  assert.match(first.children[2].textContent, /Ошибки подписок · 2/);
+  assert.match(second.children[0].textContent, /0\.4\.32/);
+  assert.equal(openApp(app, storage)["alerts-unread"].hidden, true);
 });
 
 test("Mini App switches between distinct router snapshots", () => {

@@ -2,7 +2,9 @@ import { fresh, privateMessage, stripUnsafeNodeIdentity, utf8Length, validId } f
 import { projectedQuality, validQuality, validQualityEpoch } from "./quality.js";
 
 const prefix = "xkeen-fleet-v1:";
-const fleetLimit = 2304;
+const fleetLimit = 3584;
+const alertLimit = 8;
+const alertTTL = 7 * 24 * 60 * 60;
 const poolStates = ["unavailable", "resolved", "degraded", "frozen"];
 
 export function validRouterId(value) {
@@ -12,6 +14,28 @@ export function validRouterId(value) {
 function exactFields(value, fields) {
   return value !== null && typeof value === "object" && !Array.isArray(value) &&
     Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
+}
+
+function validAlert(event, now) {
+  if (!event || !fresh(event.at, now, alertTTL)) return false;
+  const keys = ["at", "kind"];
+  switch (event.kind) {
+    case "release":
+      return exactFields(event, [...keys, "version"]) &&
+        typeof event.version === "string" && /^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$/.test(event.version);
+    case "recovery":
+      return exactFields(event, [...keys, "state"]) && ["restored", "provisional"].includes(event.state);
+    case "maintenance":
+      keys.push("state");
+      for (const key of ["subscriptionsFailed", "valid"]) {
+        if (!Object.hasOwn(event, key)) continue;
+        if (!validId(event[key]) || event[key] > 8192) return false;
+        keys.push(key);
+      }
+      return exactFields(event, keys) && ["completed", "attention"].includes(event.state);
+    default:
+      return false;
+  }
 }
 
 function parseSnapshot(message, pairing, now) {
@@ -26,6 +50,7 @@ function parseSnapshot(message, pairing, now) {
     return null;
   }
   const fields = ["routerId", "observedAt", "xrayRunning", "observatory", "poolState", "pool", "selected"];
+  if (Object.hasOwn(value ?? {}, "alerts")) fields.push("alerts");
   if (value?.qualityEnabled === true) fields.push("qualityEnabled");
   if (value?.qualityEnabled === true && validQualityEpoch(value.qualityEpoch)) fields.push("qualityEpoch");
   if (value?.qualityEnabled === true && validQuality(value.quality, value.observedAt)) fields.push("quality");
@@ -48,11 +73,52 @@ function parseSnapshot(message, pairing, now) {
     stripUnsafeNodeIdentity(member);
   }
   value.quality?.candidates.forEach(stripUnsafeNodeIdentity);
+  if (fields.includes("alerts")) {
+    if (!Array.isArray(value.alerts) || value.alerts.length > alertLimit) delete value.alerts;
+    else {
+      const seen = new Set();
+      value.alerts = value.alerts.filter(event => {
+        if (!validAlert(event, now)) return false;
+        const key = event.kind + "/" + (event.version ?? event.at);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    }
+  }
   return value;
 }
 
 export function fleetStore(db, pairings = []) {
+  async function pruneAlerts(now) {
+    // Both authenticated reads and valid snapshots prune every slot, including
+    // offline and removed peers. Recheck the current rows in the SQL statement.
+    await db.run(
+      `WITH active AS (
+         SELECT CAST(key AS INTEGER) + 1 AS slot,
+                json_extract(value, '$.routerId') AS router,
+                json_extract(value, '$.agentBotId') AS agent
+         FROM json_each(:pairs)
+       )
+       UPDATE fleet_snapshot AS snapshot
+       SET body = CASE WHEN EXISTS (
+         SELECT 1 FROM active WHERE slot = snapshot.slot AND router = snapshot.router_id AND agent = snapshot.agent_id
+       ) THEN json_set(body, '$.alerts', json((
+         SELECT json_group_array(json(value)) FROM json_each(snapshot.body, '$.alerts')
+         WHERE json_extract(value, '$.at') >= :alertCutoff
+       ))) ELSE json_remove(body, '$.alerts') END
+       WHERE snapshot.slot BETWEEN 1 AND 8 AND json_type(body, '$.alerts') = 'array'
+         AND (NOT EXISTS (
+           SELECT 1 FROM active WHERE slot = snapshot.slot AND router = snapshot.router_id AND agent = snapshot.agent_id
+         ) OR EXISTS (
+           SELECT 1 FROM json_each(snapshot.body, '$.alerts') WHERE json_extract(value, '$.at') < :alertCutoff
+         ))`,
+      { ":pairs": JSON.stringify(pairings), ":alertCutoff": now - alertTTL }
+    );
+  }
+
   return {
+    pruneAlerts,
     async receive(message, now) {
       const slot = pairings.findIndex(pairing => pairing.agentBotId === message?.from?.id);
       if (slot < 0 || !validId(message.message_id)) return;
@@ -65,18 +131,37 @@ export function fleetStore(db, pairings = []) {
          VALUES (:slot, :router, :agent, :observed, :received, :message, :body)
          ON CONFLICT(slot) DO UPDATE SET router_id = excluded.router_id, agent_id = excluded.agent_id,
            observed_at = excluded.observed_at, received_at = excluded.received_at,
-           message_id = excluded.message_id, body = excluded.body
+           message_id = excluded.message_id,
+           body = CASE WHEN fleet_snapshot.agent_id = excluded.agent_id
+                        AND fleet_snapshot.router_id = excluded.router_id
+                        AND json_type(fleet_snapshot.body, '$.alerts') = 'array'
+             THEN json_set(excluded.body, '$.alerts', json((
+               SELECT json_group_array(json(event)) FROM (
+                 SELECT event, MIN(at) AS first_at FROM (
+                   SELECT value AS event, json_extract(value, '$.at') AS at
+                   FROM json_each(fleet_snapshot.body, '$.alerts')
+                   UNION ALL
+                   SELECT value AS event, json_extract(value, '$.at') AS at
+                   FROM json_each(excluded.body, '$.alerts')
+                 ) WHERE at >= :alertCutoff
+                 GROUP BY json_extract(event, '$.kind'), COALESCE(json_extract(event, '$.version'), at)
+                 ORDER BY first_at DESC, event DESC LIMIT ${alertLimit}
+               )
+             )))
+             ELSE excluded.body END
          WHERE fleet_snapshot.agent_id <> excluded.agent_id OR fleet_snapshot.router_id <> excluded.router_id
            OR (fleet_snapshot.observed_at < excluded.observed_at
              AND fleet_snapshot.message_id < excluded.message_id
              AND fleet_snapshot.received_at <= excluded.received_at - 30)`,
         { ":slot": slot + 1, ":router": pairing.routerId, ":agent": pairing.agentBotId,
           ":observed": snapshot.observedAt, ":received": now, ":message": message.message_id,
-          ":body": JSON.stringify(snapshot) }
+          ":body": JSON.stringify(snapshot), ":alertCutoff": now - alertTTL }
       );
+      await pruneAlerts(now);
     },
 
     async list(now) {
+      await pruneAlerts(now);
       if (pairings.length === 0) return [];
       const rows = await db.all("SELECT * FROM fleet_snapshot WHERE slot BETWEEN 1 AND 8");
       const requests = rows.some(row => JSON.parse(row.body).qualityEnabled)
@@ -90,6 +175,7 @@ export function fleetStore(db, pairings = []) {
         const age = Math.max(0, now - row.received_at);
         const connection = age > 180 ? "offline" : now - row.observed_at > 120 ? "stale" : "online";
         const snapshot = JSON.parse(row.body);
+        if (Array.isArray(snapshot.alerts)) snapshot.alerts = snapshot.alerts.filter(event => validAlert(event, now));
         const request = requests.find(request => request.slot === row.slot && request.agent_id === row.agent_id &&
           request.router_id === row.router_id);
         return { ...snapshot, ...detail, connection, receivedAt: row.received_at,

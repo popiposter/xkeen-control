@@ -73,7 +73,9 @@ func MaintenanceAlert(r MaintenanceReport) Alert {
 	reviewOK := r.ReviewOff || r.ReviewStarted && (r.Applied == "applied" || r.Applied == "no-op" || r.Recommended || r.Decision == "pool-unchanged")
 	ok := reviewOK && r.SubscriptionsFailed == 0 && (r.Geodata == "completed" || r.Geodata == "disabled")
 	var b strings.Builder
+	state := "attention"
 	if ok {
+		state = "completed"
 		b.WriteString("✅ <b>Nightly maintenance completed</b>\n")
 	} else {
 		b.WriteString("⚠️ <b>Nightly maintenance needs attention</b>\n")
@@ -130,7 +132,10 @@ func MaintenanceAlert(r MaintenanceReport) Alert {
 			b.WriteString("\n")
 		}
 	}
-	return Alert{text: strings.TrimRight(b.String(), "\n"), html: true}
+	return Alert{text: strings.TrimRight(b.String(), "\n"), html: true, fleet: FleetAlert{
+		At: r.FinishedAt.Unix(), Kind: "maintenance", State: state,
+		SubscriptionsFailed: min(max(r.SubscriptionsFailed, 0), 8192), Valid: min(max(r.Valid, 0), 8192),
+	}}
 }
 
 func closedText(table map[string]string, code string) string {
@@ -208,5 +213,10 @@ func RecoveryAlert(r RecoveryReport) Alert {
 			fmt.Fprintf(&b, "%d. <b>%s</b>\n", i+1, html.EscapeString(boundedName(name)))
 		}
 	}
-	return Alert{text: strings.TrimRight(b.String(), "\n"), html: true}
+	state := "restored"
+	if r.Replaced || r.Provisional {
+		state = "provisional"
+	}
+	return Alert{text: strings.TrimRight(b.String(), "\n"), html: true,
+		fleet: FleetAlert{At: r.At.Unix(), Kind: "recovery", State: state}}
 }

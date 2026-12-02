@@ -12,8 +12,18 @@
   <main>
     <header class="topbar">
       <h1>Роутеры</h1>
-      <button id="refresh" class="refresh" type="button" disabled><span class="refresh-symbol" aria-hidden="true"></span>Обновить</button>
+      <div class="topbar-actions">
+        <button id="alerts-toggle" class="alerts-toggle" type="button" aria-label="Оповещения" aria-expanded="false" aria-controls="alerts" disabled>
+          <span class="bell-symbol" aria-hidden="true"></span><span id="alerts-unread" class="alerts-unread" aria-hidden="true" hidden></span>
+        </button>
+        <button id="refresh" class="refresh" type="button" disabled><span class="refresh-symbol" aria-hidden="true"></span>Обновить</button>
+      </div>
     </header>
+    <section id="alerts" class="alerts" aria-labelledby="alerts-title" hidden>
+      <h2 id="alerts-title">Оповещения</h2>
+      <p id="alerts-empty">Пока нет оповещений.</p>
+      <ul id="alerts-list" class="node-list" role="list"></ul>
+    </section>
     <h2 id="pilot-title">Связь с тестовым агентом</h2>
     <p id="status" role="status">Загружаем результат…</p>
     <p id="timestamp" class="snapshot-time" hidden></p>

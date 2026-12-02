@@ -74,9 +74,13 @@ func TestFleetSnapshotFitsWithFullPoolAndQualityIdentities(t *testing.T) {
 		candidates[i] = FleetQualityCandidate{RTTMS: 60_000, DownloadMbps: 99_999.9, UploadMbps: 99_999.9, Name: name, CountryCode: "FI"}
 	}
 	const observed = 1<<53 - 2
+	alerts := make([]FleetAlert, fleetAlertLimit)
+	for i := range alerts {
+		alerts[i] = FleetAlert{At: observed - int64(i), Kind: "maintenance", State: "attention", SubscriptionsFailed: 8192, Valid: 8192}
+	}
 	snapshot := fleetSnapshot{
 		RouterID: strings.Repeat("x", 24), ObservedAt: observed,
-		FleetObservation: FleetObservation{XrayRunning: true, Observatory: true, PoolState: "degraded", Pool: pool, Selected: 6},
+		FleetObservation: FleetObservation{XrayRunning: true, Observatory: true, PoolState: "degraded", Pool: pool, Selected: 6, Alerts: alerts},
 		QualityEnabled:   true, QualityEpoch: strings.Repeat("a", 32),
 		Quality: &FleetQuality{IssuedAt: observed, FinishedAt: observed, State: "completed",
 			Eligible: 8192, Probed: 8192, Measured: 8192, Candidates: candidates},
@@ -84,5 +88,63 @@ func TestFleetSnapshotFitsWithFullPoolAndQualityIdentities(t *testing.T) {
 	wire, err := json.Marshal(snapshot)
 	if err != nil || len(fleetPrefix)+len(wire) > fleetLimit {
 		t.Fatalf("named snapshot does not fit the wire budget: %d bytes, error %v", len(wire)+len(fleetPrefix), err)
+	}
+}
+
+func TestFleetAlertJournalRequiresOptInAndFencesPairChanges(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "fleet.json")
+	service := NewServiceForTest(filepath.Join(dir, "unconfigured.json"))
+	service.fleetAuthorityPath = path
+	now := time.Now().UTC()
+	configure := func(router string, allow bool) fleetAuthority {
+		t.Helper()
+		expected := fleetAuthority{
+			SchemaVersion: 1, Enabled: true, BotToken: "103:abcdefghijklmnopqrstuvwxyz",
+			OperatorBotID: 102, RouterID: router, AllowAlerts: allow,
+		}
+		wire, err := json.Marshal(expected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, wire, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := readFleetAuthority(path); !ok {
+			t.Fatal("fixture authority was not accepted")
+		}
+		return expected
+	}
+	disabled := configure("home-fixture", false)
+	_ = service.Send(context.Background(), PanelAlert("0.4.32", strings.Repeat("a", 64), now))
+	if got := service.fleetAlerts(disabled); len(got) != 0 {
+		t.Fatalf("disabled journal: %v", got)
+	}
+	enabled := configure("home-fixture", true)
+	if got := service.fleetAlerts(enabled); len(got) != 0 {
+		t.Fatalf("prior alerts were backfilled: %v", got)
+	}
+	_ = service.Send(context.Background(), TestAlert())
+	_ = service.Send(context.Background(), PanelAlert("0.4.32", strings.Repeat("a", 64), now))
+	_ = service.Send(context.Background(), PanelAlert("0.4.32", strings.Repeat("a", 64), now.Add(time.Second)))
+	_ = service.SendReport(context.Background(), MaintenanceAlert(MaintenanceReport{
+		FinishedAt: now.Add(time.Second), SubscriptionsFailed: 2, Valid: 14, Pool: []MaintenanceNode{{Name: "local-only"}},
+	}))
+	got := service.fleetAlerts(enabled)
+	if len(got) != 2 || got[0].State != "attention" || got[0].SubscriptionsFailed != 2 || got[0].Valid != 14 ||
+		got[1].Version != "0.4.32" || got[1].At != now.Unix() {
+		t.Fatalf("unexpected projected journal: %v", got)
+	}
+	newPair := configure("remote-fixture", true)
+	if got := service.fleetAlerts(newPair); len(got) != 0 {
+		t.Fatalf("new pair received prior journal: %v", got)
+	}
+	_ = service.SendReport(context.Background(), RecoveryAlert(RecoveryReport{At: now, Replaced: true}))
+	got = service.fleetAlerts(newPair)
+	if len(got) != 1 || got[0].State != "provisional" {
+		t.Fatalf("unexpected recovery alert: %v", got)
 	}
 }
