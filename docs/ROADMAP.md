@@ -4,10 +4,14 @@ This is the current sequencing/status authority. Issues contain detailed task co
 
 ## Current state (2026-12-02)
 
-Signed stable [v0.4.34](RELEASES.md) is published from independently reviewed
-source `d844a4e908bf9951d788ad67d978303b7317ac16` and installed-verified on
-KN1810 and KN1811. Both routers opted in to subscription refresh and send
-monitoring snapshots to the private Mini App. One confirmed run on KN1811
+Signed stable [v0.4.35](RELEASES.md) is published from independently reviewed
+source `231218ee709b9165bddd338c133cc58e9e7a5569`. The Mini App and the
+compatible Serverless migration for previewing and applying a measured pool
+are deployed. Signed router installation, opt-in and a live pool Apply remain
+open in [#255](https://github.com/popiposter/xkeen-control/issues/255).
+KN1810 and KN1811 run verified installations of v0.4.34. Both opted in to
+subscription refresh and send monitoring snapshots to the private Mini App.
+One confirmed run on KN1811
 checked three subscriptions. All three were unchanged, with zero errors.
 Xray and the node registry were preserved. The shared notification feed is
 enabled, and receipt of a live event remains open. See
@@ -240,7 +244,10 @@ with real event delivery pending. The v0.4.34 subscription refresh reports each
 confirmed run's outcome. It saves registry changes when Xray configuration
 stays equivalent and directs changes to Xray to the local panel. Both router
 installations and opt-in are verified. The authorized live trial passed on
-KN1811. See the
+KN1811. The v0.4.35 pool Apply previews both ordered pools and their member
+changes for one selected router. Source, cloud and signed release are verified.
+On-device qualification requires separate management access and operator
+confirmation. See the
 [architecture plan](../plan/architecture-telegram-fleet-v1.md).
 
 ## How to use plans
