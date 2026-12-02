@@ -2,6 +2,33 @@
 
 ## Current release
 
+Signed stable [v0.4.33](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.33)
+was published on 2026-12-02 from independently reviewed
+[PR #265](https://github.com/popiposter/xkeen-control/pull/265) and exact merged
+source `167d492dc0c1ce9c867def3c145fcdae30367291`, tree
+`bd056acfda831c18edbf8e7410963e42a989319f`, source epoch `1796224371`.
+Local FULL passed on exact reviewed HEAD
+`c7b2a0b2d75574ba529c527115974f8efd8b46fb`, which has the same tree.
+
+Protected [run #46912179768](https://github.com/popiposter/xkeen-control/actions/runs/46912179768)
+passed hosted qualification and signed publication. Ten fresh public downloads
+passed both pinned-key signatures, both signed asset inventories and all nine
+checksums. Static ARM64 and MIPS soft-float checks passed. The published MIPS
+binary reported the exact stable version and source under emulation.
+
+| Binary | Bytes | SHA256 |
+| --- | ---: | --- |
+| linux/arm64 | 16,711,840 | `eae32080b4671435d9be25d0032ff6966c1c2f664d6456d32484e0d516b27b93` |
+| linux/mipsle soft-float | 19,267,775 | `0be3fb7aa3aca68dc58d7076b03f2bd7713b48f0fc611b42b7f2aa29473070df` |
+
+The compatible Telegram receiver and Mini App were deployed first. Served
+assets matched the reviewed files. The authenticated Mini App opened the empty
+notification feed and displayed six available pool nodes from each existing
+v0.4.32 sender. Hardware installation, per-router activation and receipt of a
+live event remain open in [#255](https://github.com/popiposter/xkeen-control/issues/255).
+
+## Historical stable 0.4.32
+
 Signed stable [v0.4.32](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.32)
 was published on 2026-12-02 from independently reviewed
 [PR #262](https://github.com/popiposter/xkeen-control/pull/262) and exact merged
