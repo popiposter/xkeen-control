@@ -50,6 +50,7 @@ type subscriptionEditMessage struct {
 	Epoch         string `json:"epoch"`
 	ExpiresAt     int64  `json:"expiresAt"`
 	IssuedAt      int64  `json:"issuedAt"`
+	Sequence      int64  `json:"sequence"`
 	Part          int    `json:"part"`
 	Parts         int    `json:"parts"`
 	Payload       string `json:"payload"`
@@ -85,6 +86,24 @@ type subscriptionEditPreviewReport struct {
 	RuntimeChanged bool   `json:"runtimeChanged"`
 }
 
+type subscriptionEditReceipt struct {
+	RouterID       string `json:"routerId"`
+	OperatorBotID  int64  `json:"operatorBotId"`
+	OperatorUserID int64  `json:"operatorUserId"`
+	Epoch          string `json:"epoch"`
+	RequestID      string `json:"requestId"`
+	Sequence       int64  `json:"sequence"`
+	IssuedAt       int64  `json:"issuedAt"`
+	State          string `json:"state"`
+}
+
+type subscriptionEditRecovery struct {
+	RequestID string `json:"requestId"`
+	Epoch     string `json:"epoch"`
+	Sequence  int64  `json:"sequence"`
+	State     string `json:"state"`
+}
+
 type fleetSubscriptionEditor struct {
 	path, fingerprint, epoch string
 	pair                     fleetAuthority
@@ -92,7 +111,8 @@ type fleetSubscriptionEditor struct {
 	hooks                    *FleetSubscriptionEditorHooks
 	assembly                 subscriptionEditAssembly
 	confirm                  *subscriptionEditMessage
-	latestIssuedAt           int64
+	latestSequence           int64
+	latestRequestID          string
 	preview                  nodes.SubscriptionEditorPreview
 	ref                      string
 	expiresAt                int64
@@ -189,11 +209,12 @@ func parseSubscriptionEditMessage(update botUpdate, pair fleetAuthority, now int
 	body := []byte(strings.TrimPrefix(update.Message.Text, subscriptionEditPrefix))
 	if json.Unmarshal(body, &message) != nil || message.RouterID != pair.RouterID ||
 		!fleetQualityEpoch.MatchString(message.RequestID) || !fleetQualityEpoch.MatchString(message.Epoch) ||
+		message.Sequence < 1 || message.Sequence >= 1<<53 ||
 		message.IssuedAt <= now-subscriptionEditorTTL || message.IssuedAt > now+5 ||
 		message.IssuedAt > update.Message.Date+5 || message.ExpiresAt <= now || message.ExpiresAt > message.IssuedAt+subscriptionEditorTTL {
 		return message, false
 	}
-	fields := []string{"routerId", "action", "requestId", "epoch", "expiresAt", "issuedAt"}
+	fields := []string{"routerId", "action", "requestId", "epoch", "expiresAt", "issuedAt", "sequence"}
 	switch message.Action {
 	case "preview":
 		fields = append(fields, "part", "parts", "payload")
@@ -226,21 +247,25 @@ func (e *fleetSubscriptionEditor) receive(update botUpdate, value fleetAuthority
 	}
 	if message.Action == "confirm" {
 		if result.State == "preview" && result.RequestID == message.RequestID && e.ref == message.Ref &&
+			message.Sequence == e.latestSequence && message.RequestID == e.latestRequestID &&
 			e.expiresAt == message.ExpiresAt && (e.preview.Removed == 0 || message.AcceptMissing) {
 			e.confirm = &message
 		}
 		return
 	}
-	if message.IssuedAt < e.latestIssuedAt || message.RequestID == result.RequestID {
+	if message.Sequence < e.latestSequence || message.RequestID == result.RequestID ||
+		message.Sequence == e.latestSequence && message.RequestID != e.latestRequestID {
 		return
 	}
 	a := &e.assembly
-	if a.message.RequestID != message.RequestID {
-		if a.message.RequestID != "" && a.message.IssuedAt > message.IssuedAt && a.message.ExpiresAt > now {
-			return
-		}
+	if message.Sequence > e.latestSequence {
+		e.latestSequence, e.latestRequestID = message.Sequence, message.RequestID
+		e.confirm = nil
 		*a = subscriptionEditAssembly{message: message}
 		a.message.Payload = ""
+	}
+	if a.message.RequestID != message.RequestID || a.message.Sequence != message.Sequence {
+		return
 	}
 	part := message.Part - 1
 	if a.message.Parts != message.Parts || a.message.IssuedAt != message.IssuedAt || a.message.ExpiresAt != message.ExpiresAt ||
@@ -297,7 +322,7 @@ func (e *fleetSubscriptionEditor) dispatch(ctx context.Context, hooks *FleetSubs
 		confirm := *e.confirm
 		e.confirm = nil
 		// Once the receipt is durable, the exact preview is consumed regardless of the outcome.
-		if allowed && confirm.ExpiresAt > now && e.authorized() && e.claimConfirm(confirm) {
+		if receipt, claimed := e.claimConfirm(confirm, allowed && confirm.ExpiresAt > now); claimed {
 			preview := e.preview
 			e.preview = nodes.SubscriptionEditorPreview{}
 			e.ref, e.expiresAt = "", 0
@@ -311,6 +336,9 @@ func (e *fleetSubscriptionEditor) dispatch(ctx context.Context, hooks *FleetSubs
 					if errors.Is(err, nodes.ErrNodeRecoveryRequired) || errors.Is(err, nodes.ErrRollbackFailed) || ctx.Err() != nil {
 						state = "inspection-required"
 					}
+				}
+				if !e.settleConfirm(receipt, state) {
+					state = "inspection-required"
 				}
 				e.setResult(confirm.RequestID, state)
 			}()
@@ -331,10 +359,9 @@ func (e *fleetSubscriptionEditor) dispatch(ctx context.Context, hooks *FleetSubs
 		return
 	}
 	e.assembly = subscriptionEditAssembly{}
-	e.latestIssuedAt = a.message.IssuedAt
 	e.clearPreview()
 	e.setResult(a.message.RequestID, "refused")
-	if !allowed || !e.authorized() {
+	if !allowed || !e.authorized() || !e.previousConfirmationSettled() {
 		return
 	}
 	plaintext, err := openSubscriptionDraft(e.key, a.parts[0]+a.parts[1])
@@ -365,19 +392,83 @@ func (e *fleetSubscriptionEditor) dispatch(ctx context.Context, hooks *FleetSubs
 	e.setResult(a.message.RequestID, "preview")
 }
 
-func (e *fleetSubscriptionEditor) claimConfirm(message subscriptionEditMessage) bool {
+func (e *fleetSubscriptionEditor) claimConfirm(message subscriptionEditMessage, allowed bool) (subscriptionEditReceipt, bool) {
+	if !allowed {
+		return subscriptionEditReceipt{}, false
+	}
+	path := filepath.Join(filepath.Dir(e.path), subscriptionEditorReceipt)
+	unlock, err := lockQualityReceipt(path + ".lock")
+	if err != nil {
+		return subscriptionEditReceipt{}, false
+	}
+	defer unlock()
+	previous, ok := readSubscriptionEditReceipt(path)
+	if !ok || previous.IssuedAt > message.IssuedAt || !e.authorized() ||
+		e.ownsReceipt(previous) && (previous.State == "accepted" || previous.State == "inspection-required") ||
+		previous.Epoch == message.Epoch && previous.Sequence >= message.Sequence {
+		return subscriptionEditReceipt{}, false
+	}
+	receipt := subscriptionEditReceipt{RouterID: e.pair.RouterID, OperatorBotID: e.pair.OperatorBotID,
+		OperatorUserID: e.pair.EditorUserID, Epoch: message.Epoch, RequestID: message.RequestID,
+		Sequence: message.Sequence, IssuedAt: message.IssuedAt, State: "accepted"}
+	data, err := json.Marshal(receipt)
+	return receipt, err == nil && writeProtectedAuthority(path, data) == nil
+}
+
+func readSubscriptionEditReceipt(path string) (subscriptionEditReceipt, bool) {
+	var receipt subscriptionEditReceipt
+	data, state := readProtectedAuthority(path)
+	if state != "configured" {
+		return receipt, state == "unconfigured"
+	}
+	if _, err := DecodeObject(data, "routerId", "operatorBotId", "operatorUserId", "epoch", "requestId", "sequence", "issuedAt", "state"); err != nil {
+		return receipt, false
+	}
+	if json.Unmarshal(data, &receipt) != nil || !fleetID.MatchString(receipt.RouterID) ||
+		receipt.OperatorBotID <= 0 || receipt.OperatorUserID <= 0 || !fleetQualityEpoch.MatchString(receipt.Epoch) ||
+		!fleetQualityEpoch.MatchString(receipt.RequestID) || receipt.Sequence < 1 || receipt.Sequence >= 1<<53 || receipt.IssuedAt <= 0 {
+		return receipt, false
+	}
+	switch receipt.State {
+	case "accepted", "saved", "failed", "inspection-required":
+		return receipt, true
+	default:
+		return receipt, false
+	}
+}
+
+func (e *fleetSubscriptionEditor) settleConfirm(receipt subscriptionEditReceipt, state string) bool {
 	path := filepath.Join(filepath.Dir(e.path), subscriptionEditorReceipt)
 	unlock, err := lockQualityReceipt(path + ".lock")
 	if err != nil {
 		return false
 	}
 	defer unlock()
-	receipt, ok := readFleetQualityReceipt(path)
-	if !ok || receipt.IssuedAt >= message.IssuedAt || !e.authorized() {
+	current, ok := readSubscriptionEditReceipt(path)
+	if !ok || current != receipt || current.State != "accepted" {
 		return false
 	}
-	data, err := json.Marshal(fleetQualityReceipt{RouterID: e.pair.RouterID, OperatorBotID: e.pair.OperatorBotID, IssuedAt: message.IssuedAt})
+	receipt.State = state
+	data, err := json.Marshal(receipt)
 	return err == nil && writeProtectedAuthority(path, data) == nil
+}
+
+func (e *fleetSubscriptionEditor) recoveryReport() *subscriptionEditRecovery {
+	receipt, ok := readSubscriptionEditReceipt(filepath.Join(filepath.Dir(e.path), subscriptionEditorReceipt))
+	if !ok || !e.ownsReceipt(receipt) {
+		return nil
+	}
+	return &subscriptionEditRecovery{receipt.RequestID, receipt.Epoch, receipt.Sequence, receipt.State}
+}
+
+func (e *fleetSubscriptionEditor) ownsReceipt(receipt subscriptionEditReceipt) bool {
+	return receipt.RouterID == e.pair.RouterID && receipt.OperatorBotID == e.pair.OperatorBotID &&
+		receipt.OperatorUserID == e.pair.EditorUserID
+}
+
+func (e *fleetSubscriptionEditor) previousConfirmationSettled() bool {
+	receipt, ok := readSubscriptionEditReceipt(filepath.Join(filepath.Dir(e.path), subscriptionEditorReceipt))
+	return ok && (!e.ownsReceipt(receipt) || receipt.State == "saved" || receipt.State == "failed")
 }
 
 func (r *fleetReviewer) sendSubscriptionEditorReport(ctx context.Context, value fleetAuthority, hooks *FleetSubscriptionEditorHooks, transport *telegram) time.Duration {
@@ -394,13 +485,14 @@ func (r *fleetReviewer) sendSubscriptionEditorReport(ctx context.Context, value 
 		inventory = append(inventory, [3]any{row.ID, row.Name, row.HasFallback})
 	}
 	report := struct {
-		RouterID      string   `json:"routerId"`
-		ObservedAt    int64    `json:"observedAt"`
-		Epoch         string   `json:"epoch"`
-		Fingerprint   string   `json:"fingerprint"`
-		Subscriptions [][3]any `json:"subscriptions"`
-		Result        any      `json:"result,omitempty"`
-	}{value.RouterID, time.Now().Unix(), e.epoch, e.fingerprint, inventory, nil}
+		RouterID      string                    `json:"routerId"`
+		ObservedAt    int64                     `json:"observedAt"`
+		Epoch         string                    `json:"epoch"`
+		Fingerprint   string                    `json:"fingerprint"`
+		Subscriptions [][3]any                  `json:"subscriptions"`
+		Result        any                       `json:"result,omitempty"`
+		Recovery      *subscriptionEditRecovery `json:"recovery,omitempty"`
+	}{value.RouterID, time.Now().Unix(), e.epoch, e.fingerprint, inventory, nil, e.recoveryReport()}
 	if result := e.getResult(); result.RequestID != "" {
 		report.Result = result
 		if result.State == "preview" {

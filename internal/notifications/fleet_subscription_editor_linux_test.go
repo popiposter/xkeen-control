@@ -71,8 +71,9 @@ func TestSubscriptionEditorCombinesPinnedFragmentsAndClaimsConfirmationBeforeApp
 		},
 		Apply: func(_ context.Context, _ string, preview nodes.SubscriptionEditorPreview, acceptMissing bool, authorize func() bool) error {
 			applies.Add(1)
-			receipt, ok := readFleetQualityReceipt(filepath.Join(dir, subscriptionEditorReceipt))
-			finished <- ok && receipt.IssuedAt == now && authorize() && acceptMissing && preview.Token == "local-preview-fixture"
+			receipt, ok := readSubscriptionEditReceipt(filepath.Join(dir, subscriptionEditorReceipt))
+			finished <- ok && receipt.IssuedAt == now && receipt.State == "accepted" && receipt.Sequence == 2 &&
+				receipt.RequestID == requestID && authorize() && acceptMissing && preview.Token == "local-preview-fixture"
 			return nil
 		},
 		Cancel: func(string, string) {},
@@ -103,8 +104,13 @@ func TestSubscriptionEditorCombinesPinnedFragmentsAndClaimsConfirmationBeforeApp
 		t.Fatalf("fixture did not produce two fragments: %v", err)
 	}
 	update := func(id int64, sender int64, action string, fields map[string]any) botUpdate {
-		fields["action"], fields["routerId"], fields["requestId"], fields["epoch"], fields["issuedAt"] =
-			action, pair.RouterID, requestID, edit.epoch, now
+		fields["action"], fields["routerId"], fields["epoch"], fields["issuedAt"] = action, pair.RouterID, edit.epoch, now
+		if _, ok := fields["requestId"]; !ok {
+			fields["requestId"] = requestID
+		}
+		if _, ok := fields["sequence"]; !ok {
+			fields["sequence"] = 2
+		}
 		message, _ := json.Marshal(fields)
 		raw, _ := json.Marshal(map[string]any{"update_id": id, "message": map[string]any{
 			"date": now, "text": subscriptionEditPrefix + string(message), "from": map[string]any{"id": sender, "is_bot": true},
@@ -120,23 +126,26 @@ func TestSubscriptionEditorCombinesPinnedFragmentsAndClaimsConfirmationBeforeApp
 	second := map[string]any{"expiresAt": expires, "part": 2, "parts": 2, "payload": string(wire[subscriptionEditorChunk:])}
 	edit.receive(update(1, 999, "preview", first), pair, now)
 	edit.receive(update(2, 102, "preview", second), pair, now)
+	late := map[string]any{"expiresAt": expires, "part": 1, "parts": 2, "payload": string(wire[:subscriptionEditorChunk]),
+		"requestId": strings.Repeat("c", 32), "sequence": 1}
+	edit.receive(update(3, 102, "preview", late), pair, now)
 	edit.dispatch(t.Context(), hooks, true)
 	if previews != 0 {
 		t.Fatal("started preview with a foreign or incomplete draft")
 	}
-	edit.receive(update(3, 102, "preview", first), pair, now)
+	edit.receive(update(4, 102, "preview", first), pair, now)
 	edit.dispatch(t.Context(), hooks, true)
 	if previews != 1 || edit.getResult().State != "preview" || applies.Load() != 0 {
 		t.Fatal("prepared subscription was not isolated from apply")
 	}
 	confirm := map[string]any{"expiresAt": edit.expiresAt, "ref": edit.ref, "acceptMissing": false}
-	edit.receive(update(4, 102, "confirm", confirm), pair, now)
+	edit.receive(update(5, 102, "confirm", confirm), pair, now)
 	edit.dispatch(t.Context(), hooks, true)
 	if applies.Load() != 0 {
 		t.Fatal("apply did not require missing-member acceptance")
 	}
 	confirm["acceptMissing"] = true
-	edit.receive(update(5, 102, "confirm", confirm), pair, now)
+	edit.receive(update(6, 102, "confirm", confirm), pair, now)
 	edit.dispatch(t.Context(), hooks, true)
 	select {
 	case ok := <-finished:
@@ -146,9 +155,45 @@ func TestSubscriptionEditorCombinesPinnedFragmentsAndClaimsConfirmationBeforeApp
 	case <-time.After(4 * time.Second):
 		t.Fatal("confirm was not dispatched")
 	}
-	edit.receive(update(6, 102, "confirm", confirm), pair, now)
+	edit.receive(update(7, 102, "confirm", confirm), pair, now)
 	edit.dispatch(t.Context(), hooks, true)
 	if applies.Load() != 1 {
 		t.Fatal("confirmation replay dispatched")
+	}
+}
+
+func TestSubscriptionEditorRecoveryReportsOriginalOperationAcrossEpochs(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	first := strings.Repeat("a", 32)
+	second := strings.Repeat("b", 32)
+	request := strings.Repeat("c", 32)
+	receipt := subscriptionEditReceipt{RouterID: "router-fixture", OperatorBotID: 102, OperatorUserID: 456,
+		Epoch: first, RequestID: request, Sequence: 22, IssuedAt: time.Now().Unix(), State: "accepted"}
+	data, _ := json.Marshal(receipt)
+	if err := os.WriteFile(filepath.Join(dir, subscriptionEditorReceipt), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	editor := fleetSubscriptionEditor{path: filepath.Join(dir, "fleet.json"), epoch: second,
+		pair: fleetAuthority{RouterID: receipt.RouterID, OperatorBotID: 102, EditorUserID: 456}}
+	got := editor.recoveryReport()
+	if got == nil || *got != (subscriptionEditRecovery{request, first, 22, "accepted"}) {
+		t.Fatalf("interrupted operation lost its epoch: %+v", got)
+	}
+	if editor.previousConfirmationSettled() {
+		t.Fatal("restart allowed a replacement for an unresolved save")
+	}
+	if !editor.settleConfirm(receipt, "saved") || editor.settleConfirm(receipt, "failed") {
+		t.Fatal("terminal receipt did not settle once")
+	}
+	got = editor.recoveryReport()
+	if got == nil || got.Epoch != first || got.State != "saved" || !editor.previousConfirmationSettled() {
+		t.Fatalf("terminal readback was lost: %+v", got)
+	}
+	editor.pair.EditorUserID = 457
+	if got := editor.recoveryReport(); got != nil {
+		t.Fatal("operation was revealed to a different operator")
 	}
 }

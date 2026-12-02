@@ -34,9 +34,17 @@ function fixture(t, migrated = true) {
     slot INTEGER PRIMARY KEY, router_id TEXT NOT NULL, agent_id INTEGER NOT NULL, owner_id INTEGER NOT NULL,
     observed_at INTEGER NOT NULL, received_at INTEGER NOT NULL, message_id INTEGER NOT NULL,
     epoch TEXT NOT NULL, fingerprint TEXT NOT NULL, inventory TEXT NOT NULL, seen TEXT NOT NULL DEFAULT '[]',
-    request_id TEXT, request_expires_at INTEGER, confirm_issued_at INTEGER, phase TEXT, result TEXT)`);
+    request_id TEXT, request_expires_at INTEGER, confirm_issued_at INTEGER, phase TEXT, result TEXT
+    ${migrated === "legacy" ? "" : ", sequence INTEGER NOT NULL DEFAULT 0, request_epoch TEXT"})`);
   const db = {
-    run(sql, params) { return { rowsAffected: sqlite.prepare(sql).run(params).changes }; },
+    run(sql, params) {
+      const statement = sqlite.prepare(sql);
+      if (statement.columns().length) {
+        const rows = statement.all(params);
+        return { rows, rowsAffected: rows.length };
+      }
+      return { rows: [], rowsAffected: statement.run(params).changes };
+    },
     all(sql, params) { return params ? sqlite.prepare(sql).all(params) : sqlite.prepare(sql).all(); }
   };
   const sends = [];
@@ -78,10 +86,12 @@ test("closed editor input validates the fixed JWE shape and exact typed confirma
 });
 
 test("standalone inventory fails closed before migration and for old, foreign or over-budget reports", async t => {
-  const old = fixture(t, false);
-  await old.store.receive(message(home, now, 1), now);
-  assert.deepEqual(await old.store.request(old.api, status(), now), { state: "unavailable" });
-  assert.deepEqual(await old.store.request(old.api, preview(), now), { state: "unavailable" });
+  for (const migration of [false, "legacy"]) {
+    const old = fixture(t, migration);
+    await old.store.receive(message(home, now, 1), now);
+    assert.deepEqual(await old.store.request(old.api, status(), now), { state: "unavailable" });
+    assert.deepEqual(await old.store.request(old.api, preview(), now), { state: "unavailable" });
+  }
   const { db, api, store } = fixture(t);
   const safe = ["sub-" + "1".repeat(24), "Резерв", true];
   const hidden = ["legacy_identifier", "vless://synthetic", false];
@@ -94,7 +104,9 @@ test("standalone inventory fails closed before migration and for old, foreign or
     message(home, now, 1, { subscriptions: [["bad\n", "Sample", true]] }),
     message(home, now, 1, { subscriptions: Array.from({ length: 32 }, (_, i) =>
       [String(i).padStart(64, "0"), "Ф".repeat(24), false]) }),
-    message(home, now, 1, { result: { ...result(), debug: "hidden" } })];
+    message(home, now, 1, { result: { ...result(), debug: "hidden" } }),
+    message(home, now, 1, { recovery: { requestId, epoch, sequence: 0, state: "saved" } }),
+    message(home, now, 1, { recovery: { requestId, epoch, sequence: 1, state: "refused" } })];
   for (const input of bad) await store.receive(input, now);
   assert.equal(db.all("SELECT * FROM fleet_subscription_editor").length, 0);
   await store.receive(message(home, now, 2, inventory), now);
@@ -131,7 +143,7 @@ test("claims one preview and one exact confirmation, and reconciles ambiguous Bo
     return JSON.parse(text.slice(prefix.length));
   });
   assert.deepEqual(decoded.map(({ payload, ...value }) => value), [1, 2].map(part => ({
-    routerId: home.routerId, action: "preview", requestId, issuedAt: now, expiresAt: now + 180, epoch, part, parts: 2
+    routerId: home.routerId, action: "preview", requestId, issuedAt: now, expiresAt: now + 180, epoch, sequence: 1, part, parts: 2
   })));
   assert.equal(decoded.map(value => value.payload).join(""), draft.envelope);
   assert.equal(decoded[0].payload.length, 3400);
@@ -150,7 +162,7 @@ test("claims one preview and one exact confirmation, and reconciles ambiguous Bo
   const confirms = await Promise.all([1, 2].map(() => store.request(ambiguous, confirmation(), now + 3)));
   assert.deepEqual(confirms.map(({ state }) => state).sort(), ["unavailable", "unknown"]);
   assert.equal(sends.length, 3);
-  assert.deepEqual(JSON.parse(sends.at(-1).text.slice(prefix.length)), { ...confirmation(), issuedAt: now + 3 });
+  assert.deepEqual(JSON.parse(sends.at(-1).text.slice(prefix.length)), { ...confirmation(), issuedAt: now + 3, sequence: 1 });
   const cancelled = await store.request(api, { ...status(), action: "cancel", requestId }, now + 4);
   assert.deepEqual(cancelled.result, { requestId, state: "unknown" });
   await store.receive(message(home, now + 4, 4, { result: { requestId, state: "accepted" } }), now + 4);
@@ -183,6 +195,35 @@ test("cancellation stops a later fragment and preserves the replay fence", async
   assert.equal(JSON.parse(command.text.slice(prefix.length)).parts, 1);
 });
 
+test("a delayed cancelled fragment carries an older claim sequence even in the same second", async t => {
+  const { api, store } = fixture(t);
+  await store.receive(message(home, now, 1), now);
+  const delivered = [];
+  const { promise: firstStarted, resolve: startFirst } = Promise.withResolvers();
+  const { promise: firstReleased, resolve: releaseFirst } = Promise.withResolvers();
+  const delayed = { async sendMessage(input) {
+    const command = JSON.parse(input.text.slice(prefix.length));
+    if (command.requestId === requestId) {
+      startFirst();
+      await firstReleased;
+    }
+    delivered.push(command);
+    return api.sendMessage(input);
+  } };
+  const first = store.request(delayed, preview({ envelope: envelope(4608) }), now);
+  await firstStarted;
+  try {
+    assert.equal((await store.request(api, { ...status(), action: "cancel", requestId }, now)).state, "cancelled");
+    assert.equal((await store.request(delayed, preview({ requestId: secondId, envelope: envelope(4608) }), now)).state, "requested");
+  } finally {
+    releaseFirst();
+  }
+  assert.deepEqual(await first, { state: "unavailable" });
+  assert.deepEqual(delivered.map(({ issuedAt, sequence, part }) => ({ issuedAt, sequence, part })), [
+    { issuedAt: now, sequence: 2, part: 1 }, { issuedAt: now, sequence: 2, part: 2 }, { issuedAt: now, sequence: 1, part: 1 }
+  ]);
+});
+
 test("wrong Bot API chat stops a two-part request, and new router epochs invalidate previews", async t => {
   const { api, sends, store } = fixture(t);
   await store.receive(message(home, now, 1), now);
@@ -203,6 +244,54 @@ test("wrong Bot API chat stops a two-part request, and new router epochs invalid
   assert.equal(statusAfterRotation.epoch, nextEpoch);
   assert.equal(statusAfterRotation.result, undefined);
 });
+
+for (const terminal of ["saved", "failed", "inspection-required"]) {
+  test(`a restarted router needs an exact durable receipt to report ${terminal}`, async t => {
+    const { api, db, sends, store } = fixture(t);
+    await store.receive(message(home, now, 1), now);
+    assert.equal((await store.request(api, preview(), now)).state, "requested");
+    await store.receive(message(home, now + 1, 2, { result: result() }), now + 1);
+    assert.equal((await store.request(api, confirmation(), now + 2)).state, "requested");
+
+    const unknown = { requestId, state: "unknown" };
+    const restartedAt = now + 13 * 60 + 15;
+    const nextEpoch = "e".repeat(32);
+    const dbAfterRestart = subscriptionEditorStore(db, [home, away], owner);
+    assert.deepEqual(await dbAfterRestart.request(api, status(), restartedAt), { state: "unavailable", result: unknown, blocked: true });
+    const report = async (after, id, fields) => dbAfterRestart.receive(message(home, restartedAt + after, id,
+      { epoch: nextEpoch, ...fields }), restartedAt + after);
+    await report(0, 3, {});
+    const expected = { state: "ready", routerId: home.routerId, epoch: nextEpoch, fingerprint, subscriptions: [],
+      result: unknown, blocked: true };
+    assert.deepEqual(await dbAfterRestart.request(api, status(), restartedAt), expected);
+
+    const recovery = { requestId, epoch, sequence: 1, state: terminal };
+    await report(1, 4, { result: { requestId, state: "saved" } });
+    await report(2, 5, { recovery: { ...recovery, sequence: 2 } });
+    await report(3, 6, { recovery: { ...recovery, epoch: nextEpoch } });
+    await report(4, 7, { recovery: { ...recovery, requestId: secondId } });
+    await dbAfterRestart.receive(message(away, restartedAt + 5, 1, { routerId: home.routerId, recovery }), restartedAt + 5);
+    await report(6, 8, { recovery: { ...recovery, state: "accepted" } });
+    await dbAfterRestart.receive(message(home, restartedAt + 6, 2, { result: { requestId, state: "saved" } }), restartedAt + 6);
+    assert.deepEqual(await dbAfterRestart.request(api, status(), restartedAt + 6), expected);
+    const freshConfirm = confirmation({ epoch: nextEpoch, expiresAt: restartedAt + 120 });
+    const freshPreview = preview({ requestId: secondId, epoch: nextEpoch, expiresAt: restartedAt + 120 });
+    assert.deepEqual(await dbAfterRestart.request(api, freshConfirm, restartedAt + 6), { state: "unavailable" });
+    assert.deepEqual(await dbAfterRestart.request(api, freshPreview, restartedAt + 6), { state: "unavailable" });
+    assert.deepEqual(await dbAfterRestart.request(api, { ...status(), action: "cancel", requestId }, restartedAt + 6), expected);
+    assert.equal(sends.length, 2);
+
+    await report(7, 9, { recovery });
+    const settled = await dbAfterRestart.request(api, status(), restartedAt + 7);
+    assert.deepEqual(settled.result, { requestId, state: terminal });
+    assert.equal(settled.blocked, terminal === "inspection-required" ? true : undefined);
+    assert.equal((await dbAfterRestart.request(api, freshPreview, restartedAt + 7)).state,
+      terminal === "inspection-required" ? "unavailable" : "requested");
+    if (terminal !== "inspection-required") {
+      assert.equal(JSON.parse(sends.at(-1).text.slice(prefix.length)).sequence, 2);
+    }
+  });
+}
 
 test("the router preview can extend confirmation time without extending the encrypted draft lifetime", async t => {
   const { api, store } = fixture(t);
