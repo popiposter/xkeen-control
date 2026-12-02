@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -150,7 +151,30 @@ func TestDiagnosticSharedChecksOnlyTouchRAM(t *testing.T) {
 	for _, mode := range []string{"pass", "error", "cancel", "timeout"} {
 		t.Run(mode, func(t *testing.T) {
 			d := productionCapabilities()
-			d.tempRoot = t.TempDir()
+			if mode == "pass" {
+				// sync -f flushes the containing filesystem. The positive
+				// test needs tmpfs even if the build's TMPDIR is disk-backed.
+				const tmpfsMagic = 0x01021994
+				var storage syscall.Statfs_t
+				if err := syscall.Statfs("/dev/shm", &storage); err != nil {
+					t.Fatal("could not verify the RAM fixture", err)
+				}
+				if storage.Type != tmpfsMagic {
+					t.Fatal("real sync probe requires /dev/shm on tmpfs")
+				}
+				root, err := os.MkdirTemp("/dev/shm", "xkeen-capability-test-")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := os.RemoveAll(root); err != nil {
+						t.Error(err)
+					}
+				})
+				d.tempRoot = root
+			} else {
+				d.tempRoot = t.TempDir()
+			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if mode == "cancel" {
