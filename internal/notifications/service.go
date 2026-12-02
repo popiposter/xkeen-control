@@ -41,9 +41,10 @@ type Status struct {
 // produce text; API callers cannot supply arbitrary remote message content.
 // An html alert is Telegram HTML built with every outside value escaped.
 type Alert struct {
-	text string
-	test bool
-	html bool
+	text  string
+	test  bool
+	html  bool
+	fleet FleetAlert
 }
 
 var digestGrammar = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -71,19 +72,29 @@ func PanelAlert(version, identity string, checked time.Time) Alert {
 	if len(version) > 64 || !versionGrammar.MatchString(version) || !digestGrammar.MatchString(identity) {
 		return Alert{}
 	}
-	return Alert{text: "xkeen-control: panel stable update available " + version + "\nCandidate " + identity[:12] + "\nChecked " + checked.UTC().Format(time.RFC3339)}
+	alert := Alert{text: "xkeen-control: panel stable update available " + version + "\nCandidate " + identity[:12] + "\nChecked " + checked.UTC().Format(time.RFC3339)}
+	if fleetReleaseVersion.MatchString(version) {
+		alert.fleet = FleetAlert{At: checked.Unix(), Kind: "release", Version: version}
+	}
+	return alert
 }
 func TestAlert() Alert { return Alert{text: "xkeen-control: outbound notification test", test: true} }
 
 type Service struct {
-	mu           sync.Mutex
-	path         string
-	transport    *telegram
-	status       Status
-	controlEpoch uint64
+	mu                 sync.Mutex
+	path               string
+	transport          *telegram
+	status             Status
+	controlEpoch       uint64
+	fleetAuthorityPath string
+	alertMu            sync.Mutex
+	alertPair          fleetAlertPair
+	alerts             []FleetAlert
 }
 
-func NewService() *Service { return &Service{path: DefaultPath, transport: newTelegram()} }
+func NewService() *Service {
+	return &Service{path: DefaultPath, fleetAuthorityPath: FleetAuthorityPath, transport: newTelegram()}
+}
 
 // NewServiceForTest selects only a synthetic local authority, never a provider URL.
 func NewServiceForTest(path string) *Service { return &Service{path: path, transport: newTelegram()} }
@@ -164,6 +175,7 @@ func (s *Service) Clear() (Status, error) {
 	return s.statusLocked(), err
 }
 func (s *Service) Send(ctx context.Context, alert Alert) error {
+	s.recordFleetAlert(alert.fleet)
 	// Serialize configure/clear/disable with delivery so a returned disable or
 	// clear cannot leave a new send running with stale credentials.
 	if !s.mu.TryLock() {
@@ -177,6 +189,7 @@ func (s *Service) Send(ctx context.Context, alert Alert) error {
 // change holding the lock is waited for (each is bounded by the request
 // timeout) instead of dropping the report.
 func (s *Service) SendReport(ctx context.Context, alert Alert) error {
+	s.recordFleetAlert(alert.fleet)
 	for attempt := 0; !s.mu.TryLock(); attempt++ {
 		if attempt == 10 || !controlPause(ctx, time.Second) {
 			return Error("transport-failed")

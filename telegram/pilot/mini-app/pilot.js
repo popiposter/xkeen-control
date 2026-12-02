@@ -10,6 +10,12 @@ const qualityResults = document.getElementById("quality-results");
 const recommendation = document.getElementById("quality-recommendation");
 const startQuality = document.getElementById("start-quality");
 const confirmation = document.getElementById("quality-confirm");
+const alertsToggle = document.getElementById("alerts-toggle");
+const alertsPanel = document.getElementById("alerts");
+const alertsEmpty = document.getElementById("alerts-empty");
+const alertsList = document.getElementById("alerts-list");
+const alertsUnread = document.getElementById("alerts-unread");
+const alertsReadKey = "xkeen-pilot-alerts-read-v1";
 const countries = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["ru"], { type: "region", fallback: "none" }) : null;
 let currentRequest;
 let routers = [];
@@ -17,6 +23,7 @@ let targetRouter;
 let sending = false;
 let dispatchNotice;
 let dispatchRequest;
+let seenAlerts = loadSeenAlerts();
 
 const labels = {
   idle: "Чтобы начать, нажмите «Проверить связь» в личном чате с ботом.",
@@ -35,6 +42,59 @@ function nodeElement(tag, className, value) {
 
 function nodeCountry(code) {
   return code && (countries?.of(code) ?? code);
+}
+
+function loadSeenAlerts() {
+  try {
+    const keys = JSON.parse(window.localStorage.getItem(alertsReadKey));
+    if (Array.isArray(keys)) return new Set(keys.slice(0, 64).filter(key => typeof key === "string" && key.length <= 64));
+  } catch {
+    // The Mini App can run with storage disabled.
+  }
+  return new Set();
+}
+
+function alertCopy(event) {
+  if (event.kind === "release") return { title: `Доступно обновление панели ${event.version}` };
+  if (event.kind === "recovery") return {
+    title: "Пул восстановлен",
+    detail: event.state === "provisional" ? "Активен временный пул до следующего замера." : "Недоступный узел исключён из пула.",
+    attention: event.state === "provisional"
+  };
+  const attention = event.state === "attention";
+  const details = [];
+  if (event.subscriptionsFailed) details.push(`Ошибки подписок · ${event.subscriptionsFailed}`);
+  if (event.valid) details.push(`Успешные замеры · ${event.valid}`);
+  return {
+    title: attention ? "Ночное обслуживание с замечаниями" : "Ночное обслуживание завершено",
+    detail: details.join(" · "),
+    attention
+  };
+}
+
+function showAlerts() {
+  const entries = routers.flatMap(router => (router.alerts ?? []).map(event => ({
+    event, alias: router.alias, key: `${router.routerId}/${event.kind}/${event.version ?? event.at}`
+  }))).sort((a, b) => b.event.at - a.event.at);
+  if (!alertsPanel.hidden) {
+    seenAlerts = new Set([...entries.map(entry => entry.key), ...seenAlerts].slice(0, 64));
+    try { window.localStorage.setItem(alertsReadKey, JSON.stringify([...seenAlerts])); } catch {}
+  }
+  const unread = entries.filter(entry => !seenAlerts.has(entry.key)).length;
+  alertsUnread.hidden = unread === 0;
+  alertsUnread.textContent = String(unread);
+  alertsToggle.setAttribute("aria-label", unread ? `Оповещения · новых ${unread}` : "Оповещения");
+  alertsEmpty.hidden = entries.length !== 0;
+  alertsList.replaceChildren();
+  for (const { event, alias } of entries) {
+    const { title, detail, attention } = alertCopy(event);
+    const row = nodeElement("li", "alert-row");
+    if (attention) row.dataset.attention = "true";
+    const date = new Date(event.at * 1000).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
+    row.append(nodeElement("span", "node-name", title), nodeElement("span", "node-meta", `${alias} · ${date}`));
+    if (detail) row.append(nodeElement("span", "alert-detail", detail));
+    alertsList.append(row);
+  }
 }
 
 function showPool(members, selected) {
@@ -208,12 +268,18 @@ function showFleet(results) {
   pilotTitle.hidden = true;
   status.textContent = "";
   showRouter();
+  alertsToggle.disabled = false;
+  showAlerts();
 }
 
 function hideFleet() {
   routers = [];
   fleet.hidden = true;
   pilotTitle.hidden = false;
+  alertsToggle.disabled = true;
+  alertsToggle.setAttribute("aria-expanded", "false");
+  alertsPanel.hidden = true;
+  showAlerts();
 }
 
 function load() {
@@ -279,5 +345,10 @@ if (!webApp?.initData || typeof webApp.Serverless?.call !== "function") {
     targetRouter = undefined;
   });
   refresh.addEventListener("click", load);
+  alertsToggle.addEventListener("click", () => {
+    alertsPanel.hidden = !alertsPanel.hidden;
+    alertsToggle.setAttribute("aria-expanded", String(!alertsPanel.hidden));
+    showAlerts();
+  });
   load();
 }

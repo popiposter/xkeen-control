@@ -91,6 +91,43 @@ test("the pool stores bounded names and country only from the pinned agent", asy
   assert.deepEqual((await fleet.list(observed))[0].pool, pool);
 });
 
+test("the fleet alert inbox retains safe events and isolates reassigned pairs", async t => {
+  const { db, fleet } = fixture(t);
+  const release = { at: now - 60, kind: "release", version: "0.4.32" };
+  const bad = [
+    { at: now, kind: "release", version: "edge.example" },
+    { at: now, kind: "maintenance", state: "attention", debug: "private" },
+    { at: now, kind: "maintenance", state: "attention", valid: 20_000 },
+    { at: now + 60, kind: "recovery", state: "restored" },
+    { at: now, kind: "recovery", state: "unrecognized" }
+  ];
+  await fleet.receive(message(home, { alerts: [release, release, ...bad] }), now);
+  assert.deepEqual((await fleet.list(now))[0].alerts, [release]);
+
+  const recovery = { at: now + 30, kind: "recovery", state: "provisional" };
+  await fleet.receive(message(home, { alerts: [{ ...release, at: now + 29 }, recovery] }, now + 61, 43), now + 61);
+  await fleet.receive(message(home, {}, now + 122, 44), now + 122);
+  assert.deepEqual((await fleet.list(now + 122))[0].alerts, [recovery, release]);
+  assert.equal((await fleet.list(now + 122))[1].alerts, undefined);
+  assert.deepEqual((await fleet.list(now + 7 * 86400 + 31))[0].alerts, []);
+
+  const newPair = { ...home, agentBotId: 105 };
+  const reassigned = fleetStore(db, [newPair, remote]);
+  await reassigned.receive(message(newPair, {}, now + 183, 41), now + 183);
+  assert.equal((await reassigned.list(now + 183))[0].alerts, undefined);
+});
+
+test("the cloud keeps at most eight recent events per router", async t => {
+  const { fleet } = fixture(t);
+  const alerts = Array.from({ length: 8 }, (_unused, i) => ({ at: now - i, kind: "recovery", state: "restored" }));
+  await fleet.receive(message(home, { alerts }, now, 42), now);
+  const latest = { at: now + 60, kind: "maintenance", state: "completed", valid: 17 };
+  await fleet.receive(message(home, { alerts: [latest] }, now + 61, 43), now + 61);
+  assert.deepEqual((await fleet.list(now + 61))[0].alerts, [latest, ...alerts.slice(0, 7)]);
+  await fleet.receive(message(home, { alerts: Array(9).fill(latest) }, now + 122, 44), now + 122);
+  assert.deepEqual((await fleet.list(now + 122))[0].alerts, [latest, ...alerts.slice(0, 7)]);
+});
+
 test("configuration binds each alias, router ID and peer once", () => {
   assert.deepEqual(validatePairings([home, remote], 101, 102), [home, remote]);
   assert.throws(() => validatePairings([home, { ...remote, agentBotId: 103 }], 101, 102));
