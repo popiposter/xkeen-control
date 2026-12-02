@@ -23,11 +23,16 @@ binary reported the exact stable version and source under emulation.
 
 The compatible Telegram receiver and Mini App are live after an additive
 database migration. Served assets matched the reviewed files, and both
-v0.4.33 senders continued reporting. The new subscription action requires a
-local opt-in on each router. It commits changes when the rendered Xray
-configuration stays equivalent. Changes to Xray configuration require panel
-review and application. Signed installation, opt-in and a live refresh remain
-open in [#255](https://github.com/popiposter/xkeen-control/issues/255).
+v0.4.33 senders continued reporting. KN1811 and KN1810 then reached
+`installed-verified` on v0.4.34 with their signed binaries and retained
+v0.4.33. Both preserved the Xray process, native configuration, node registry
+and direct chat-notification settings. Both opted in to subscription refresh.
+
+One confirmed Mini App run on KN1811 checked three subscriptions. All three
+were unchanged, with zero errors. The result matched the router's durable
+receipt, and the registry and Xray configuration and process matched the
+pre-run baseline. Changes to Xray configuration require panel review and
+application. [Fleet acceptance #255](https://github.com/popiposter/xkeen-control/issues/255).
 
 ## Historical stable 0.4.33
 
