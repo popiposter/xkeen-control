@@ -4,10 +4,14 @@ This is the current sequencing/status authority. Issues contain detailed task co
 
 ## Current state (2026-12-02)
 
-Signed stable [v0.4.33](RELEASES.md) is published from independently reviewed
-source `167d492dc0c1ce9c867def3c145fcdae30367291` and installed-verified on
-KN1810 and KN1811. Both routers have opted in to the shared notification feed
-and send fresh monitoring snapshots to the private Telegram Mini App. The
+Signed stable [v0.4.34](RELEASES.md) is published from independently reviewed
+source `d844a4e908bf9951d788ad67d978303b7317ac16`. The Mini App and the additive
+Serverless migration for per-router subscription refresh are deployed. Signed
+installation, opt-in and live refresh remain open in
+[#255](https://github.com/popiposter/xkeen-control/issues/255).
+KN1810 and KN1811 run verified installations of v0.4.33 with the shared
+notification feed enabled. Both send monitoring snapshots to the private
+Telegram Mini App. The
 Mini App displays pool names, countries and latency. Receipt of a live event
 remains open.
 One bounded Mini App measurement on KN1810 tested 18 speed candidates and
@@ -234,7 +238,10 @@ has shipped a Serverless operator bot and Mini App in v0.4.29. The private
 bot-to-bot round trip passed on separate test bots. Two-router read-only
 observation and one bounded Mini App measurement passed. The named ranking
 ships in v0.4.32. The v0.4.33 notification feed is enabled on both routers,
-with real event delivery pending. See the
+with real event delivery pending. The v0.4.34 subscription refresh reports each
+confirmed run's outcome. It saves registry changes when Xray configuration
+stays equivalent and directs changes to Xray to the local panel. On-device
+acceptance remains open. See the
 [architecture plan](../plan/architecture-telegram-fleet-v1.md).
 
 ## How to use plans

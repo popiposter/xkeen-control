@@ -2,6 +2,35 @@
 
 ## Current release
 
+Signed stable [v0.4.34](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.34)
+was published on 2026-12-02 from independently reviewed
+[PR #268](https://github.com/popiposter/xkeen-control/pull/268) and exact merged
+source `d844a4e908bf9951d788ad67d978303b7317ac16`, tree
+`5c51267b24034043a497a99abe0e659412d6a567`, source epoch `1796228271`.
+Local FULL passed on exact reviewed HEAD
+`6c0c7cce93d0b7558b3f5acf68a2cf58dc38cade`, which has the same tree.
+
+Protected [run #46924247479](https://github.com/popiposter/xkeen-control/actions/runs/46924247479)
+passed hosted qualification and signed publication. Ten fresh public downloads
+passed both pinned-key signatures, both signed asset inventories and all nine
+checksums. Static ARM64 and MIPS soft-float checks passed. The published MIPS
+binary reported the exact stable version and source under emulation.
+
+| Binary | Bytes | SHA256 |
+| --- | ---: | --- |
+| linux/arm64 | 16,711,840 | `f3206031cf3595e608b5eb32a455cd1786c690da2eb8e8e39b9ff98b407537f0` |
+| linux/mipsle soft-float | 19,267,775 | `7fc39beb76234e84545bf86128e30a6a7f3c68a21c700a06436e5d504934e832` |
+
+The compatible Telegram receiver and Mini App are live after an additive
+database migration. Served assets matched the reviewed files, and both
+v0.4.33 senders continued reporting. The new subscription action requires a
+local opt-in on each router. It commits changes when the rendered Xray
+configuration stays equivalent. Changes to Xray configuration require panel
+review and application. Signed installation, opt-in and a live refresh remain
+open in [#255](https://github.com/popiposter/xkeen-control/issues/255).
+
+## Historical stable 0.4.33
+
 Signed stable [v0.4.33](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.33)
 was published on 2026-12-02 from independently reviewed
 [PR #265](https://github.com/popiposter/xkeen-control/pull/265) and exact merged
