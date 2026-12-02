@@ -2,6 +2,40 @@
 
 ## Current release
 
+Signed stable [v0.4.36](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.36)
+was published on 2026-12-03 Moscow time from source
+`86bc6a0fc7bcf5d3cbf9ffb9fc2f174181f1fdba`, tree
+`3260749ce2852dbe73b93fa1673cf2a549994818`, source epoch `1796247727`.
+[PR #275](https://github.com/popiposter/xkeen-control/pull/275) adds the
+Mini App subscription editor. [PR #276](https://github.com/popiposter/xkeen-control/pull/276)
+corrects confirmation clock handling. Exact local FULL passed on that PR's
+independently reviewed HEAD `212e51ae321a8fa87189bd6eb059b0e8a30df490`,
+whose tree matches the release source. All 51 Telegram tests passed.
+
+The initial protected [run #46975642835](https://github.com/popiposter/xkeen-control/actions/runs/46975642835)
+stopped before signing on a confirmation timing fixture. A fresh confirmation
+timestamp and a bounded relay/router clock allowance corrected the issue.
+Protected [run #46977267336](https://github.com/popiposter/xkeen-control/actions/runs/46977267336)
+passed both hosted qualification and signed publication. Ten fresh public
+downloads passed both pinned-key signatures, both signed asset inventories and
+all nine checksums. The ARM64 and MIPS soft-float executables were verified.
+The published MIPS binary reported the exact stable release source under
+emulation.
+
+| Binary | Bytes | SHA256 |
+| --- | ---: | --- |
+| linux/arm64 | 16,842,912 | `286a5465e8e0031a73b0af7e235fdcb90d747de119926219ef4dc00e6abd0a80` |
+| linux/mipsle soft-float | 19,464,383 | `cd55570a872e50554f72e712ab583a79cdd412f159c002b0aa18a572850e3c71` |
+
+The serverless handlers and five verified browser assets are deployed. The
+additive migration changed only the editor table. The authenticated Mini App
+showed both installed senders online with subscription refresh available. The
+editor supports add and edit with a bound router key, preview and separate
+confirmation. Installation, opt-in and a live subscription write remain
+open in [#255](https://github.com/popiposter/xkeen-control/issues/255).
+
+## Historical stable 0.4.35
+
 Signed stable [v0.4.35](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.35)
 was published on 2026-12-02 from source
 `231218ee709b9165bddd338c133cc58e9e7a5569`, tree
@@ -29,8 +63,9 @@ The compatible Telegram receiver and Mini App are live after an additive
 database migration. Served assets matched the reviewed files, and both
 v0.4.34 senders continued reporting. The new action previews the current and
 recommended pools for the selected router, then consumes a short-lived
-confirmation for that recommendation. Installation, opt-in and live
-application remain open in [#255](https://github.com/popiposter/xkeen-control/issues/255).
+confirmation for that recommendation. KN1811 reached verified installation
+and opted in for a bounded measurement and real before/after preview. Pool
+application was not confirmed. [Fleet acceptance #255](https://github.com/popiposter/xkeen-control/issues/255).
 
 ## Historical stable 0.4.34
 
