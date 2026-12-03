@@ -3,6 +3,7 @@ package notifications
 import (
 	"fmt"
 	"html"
+	"math"
 	"strings"
 	"time"
 	"unicode"
@@ -34,10 +35,11 @@ type MaintenanceReport struct {
 // MaintenanceNode is one running pool member. Name must be a report label
 // that never derives from the endpoint (nodes.ReportLabel).
 type MaintenanceNode struct {
-	Name           string
-	RTTMS          int64
-	DownBPS, UpBPS float64
-	Measured       bool
+	Name                   string
+	FleetName, CountryCode string
+	RTTMS                  int64
+	DownBPS, UpBPS         float64
+	Measured               bool
 }
 
 const maxMaintenanceNodes = 8
@@ -134,8 +136,60 @@ func MaintenanceAlert(r MaintenanceReport) Alert {
 	}
 	return Alert{text: strings.TrimRight(b.String(), "\n"), html: true, fleet: FleetAlert{
 		At: r.FinishedAt.Unix(), Kind: "maintenance", State: state,
-		SubscriptionsFailed: min(max(r.SubscriptionsFailed, 0), 8192), Valid: min(max(r.Valid, 0), 8192),
+		SubscriptionsFailed: maintenanceCount(r.SubscriptionsFailed), Valid: maintenanceCount(r.Valid),
+		Report: maintenanceFleetReport(r),
 	}}
+}
+
+func maintenanceCount(n int) int { return min(max(n, 0), 8192) }
+
+func maintenanceFleetReport(r MaintenanceReport) *fleetMaintenanceReport {
+	out := &fleetMaintenanceReport{
+		SubscriptionsOff: r.SubscriptionsOff, Subscriptions: maintenanceCount(r.Subscriptions),
+		SubscriptionsUpdated: maintenanceCount(r.SubscriptionsUpdated), Eligible: maintenanceCount(r.Eligible),
+		Answered: maintenanceCount(r.Answered), SpeedTested: maintenanceCount(r.SpeedTested),
+		Review: "not-run", Decision: "unknown", Applied: "unknown", Geodata: "unknown",
+		Pool: make([]fleetMaintenanceNode, 0, min(len(r.Pool), FleetMaxPool)),
+	}
+	if !r.StartedAt.IsZero() && !r.StartedAt.After(r.FinishedAt) {
+		out.StartedAt = r.StartedAt.Unix()
+	}
+	if r.ReviewOff {
+		out.Review = "disabled"
+	} else if r.ReviewStarted {
+		out.Review = "ran"
+	}
+	switch {
+	case r.Recommended && r.RecommendationCurrent:
+		out.Decision = "already-best"
+	case r.Recommended:
+		out.Decision = "recommendation"
+	case maintenanceDecisions[r.Decision] != "":
+		out.Decision = r.Decision
+	}
+	if maintenanceApplied[r.Applied] != "" {
+		out.Applied = r.Applied
+	}
+	if maintenanceGeodata[r.Geodata] != "" {
+		out.Geodata = r.Geodata
+	}
+	for _, node := range r.Pool[:min(len(r.Pool), FleetMaxPool)] {
+		member := fleetMaintenanceNode{Name: node.FleetName, CountryCode: node.CountryCode}
+		if node.Measured {
+			member.RTTMS = min(max(node.RTTMS, 0), 60_000)
+			member.DownKbps = maintenanceRate(node.DownBPS)
+			member.UpKbps = maintenanceRate(node.UpBPS)
+		}
+		out.Pool = append(out.Pool, member)
+	}
+	return out
+}
+
+func maintenanceRate(bps float64) int64 {
+	if math.IsNaN(bps) || math.IsInf(bps, 0) || bps <= 0 {
+		return 0
+	}
+	return int64(min(math.Round(bps/125), 10_000_000))
 }
 
 func closedText(table map[string]string, code string) string {

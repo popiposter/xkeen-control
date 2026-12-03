@@ -18,6 +18,26 @@ function exactFields(value, fields) {
     Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
 }
 
+function validMaintenanceReport(report, finishedAt) {
+  const counts = ["subscriptions", "subscriptionsUpdated", "eligible", "answered", "speedTested"];
+  const fields = [...counts, "subscriptionsOff", "review", "decision", "applied", "geodata", "pool"];
+  if (Object.hasOwn(report ?? {}, "startedAt")) {
+    if (!validId(report.startedAt) || report.startedAt > finishedAt) return false;
+    fields.push("startedAt");
+  }
+  return exactFields(report, fields) && counts.every(key => Number.isInteger(report[key]) && report[key] >= 0 && report[key] <= 8192) &&
+    typeof report.subscriptionsOff === "boolean" && ["disabled", "ran", "not-run"].includes(report.review) &&
+    ["already-best", "recommendation", "best-pool", "pool-unchanged", "observatory-repair", "insufficient-valid-results", "unknown"].includes(report.decision) &&
+    ["applied", "no-op", "not-applied", "inspection-required", "unknown"].includes(report.applied) &&
+    ["completed", "failed", "refused", "unknown", "skipped", "unavailable", "canceled", "disabled"].includes(report.geodata) &&
+    Array.isArray(report.pool) && report.pool.length <= 6 && report.pool.every(member => {
+      const bounds = { rttMs: 60_000, downKbps: 10_000_000, upKbps: 10_000_000 };
+      return member !== null && typeof member === "object" && !Array.isArray(member) &&
+        Object.keys(member).every(key => key === "name" || key === "countryCode" ||
+          Object.hasOwn(bounds, key) && validId(member[key]) && member[key] <= bounds[key]);
+    });
+}
+
 function validAlert(event, now) {
   if (!event || !fresh(event.at, now, alertTTL)) return false;
   const keys = ["at", "kind"];
@@ -34,6 +54,7 @@ function validAlert(event, now) {
         if (!validId(event[key]) || event[key] > 8192) return false;
         keys.push(key);
       }
+      if (Object.hasOwn(event, "report")) keys.push("report");
       return exactFields(event, keys) && ["completed", "attention"].includes(event.state);
     default:
       return false;
@@ -90,6 +111,10 @@ function parseSnapshot(message, pairing, now) {
         const key = event.kind + "/" + (event.version ?? event.at);
         if (seen.has(key)) return false;
         seen.add(key);
+        if (Object.hasOwn(event, "report")) {
+          if (validMaintenanceReport(event.report, event.at)) event.report.pool.forEach(stripUnsafeNodeIdentity);
+          else delete event.report;
+        }
         return true;
       });
     }
@@ -145,14 +170,16 @@ export function fleetStore(db, pairings = [], operatorUserId) {
                         AND json_type(fleet_snapshot.body, '$.alerts') = 'array'
              THEN json_set(excluded.body, '$.alerts', json((
                SELECT json_group_array(json(event)) FROM (
-                 SELECT event, MIN(at) AS first_at FROM (
-                   SELECT value AS event, json_extract(value, '$.at') AS at
+                 SELECT COALESCE(MAX(CASE WHEN json_type(raw_event, '$.report') = 'object'
+                                          THEN raw_event END), MIN(raw_event)) AS event,
+                        MIN(at) AS first_at FROM (
+                   SELECT value AS raw_event, json_extract(value, '$.at') AS at
                    FROM json_each(fleet_snapshot.body, '$.alerts')
                    UNION ALL
                    SELECT value AS event, json_extract(value, '$.at') AS at
                    FROM json_each(excluded.body, '$.alerts')
                  ) WHERE at >= :alertCutoff
-                 GROUP BY json_extract(event, '$.kind'), COALESCE(json_extract(event, '$.version'), at)
+                 GROUP BY json_extract(raw_event, '$.kind'), COALESCE(json_extract(raw_event, '$.version'), at)
                  ORDER BY first_at DESC, event DESC LIMIT ${alertLimit}
                )
              )))
@@ -167,6 +194,7 @@ export function fleetStore(db, pairings = [], operatorUserId) {
       );
       if (rowsAffected === 1 && snapshot.apply) await retainApplyResult(db, slot + 1, pairing, snapshot);
       await pruneAlerts(now);
+      if (rowsAffected === 1) return { slot: slot + 1, pairing, alerts: snapshot.alerts ?? [] };
     },
 
     async list(now) {

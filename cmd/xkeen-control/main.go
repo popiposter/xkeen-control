@@ -325,7 +325,8 @@ func main() {
 		qualitySchedule.Geodata = qualityService.UpdateGeodata
 		qualitySchedule.Finished = func(ctx context.Context, m nativequality.MaintenanceStatus, st nativequality.Status) {
 			registry, _ := nodeManager.List()
-			report := maintenanceReport(m, st, registry, subscriptionRefresher.AutoRefreshStatuses(), routerLocation())
+			identities, _ := nodeManager.ReportIdentities(st.ActivePool)
+			report := maintenanceReport(m, st, registry, identities, subscriptionRefresher.AutoRefreshStatuses(), routerLocation())
 			// A disabled or unconfigured channel is not an error here.
 			_ = notificationService.SendReport(ctx, notifications.MaintenanceAlert(report))
 		}

@@ -4,5 +4,6 @@
   "operatorUsername": "@example_xkeen_operator_bot",
   "agentBotId": 100000003,
   "agentUsername": "@example_xkeen_agent_bot",
-  "appUrl": "https://app123.tgcloud.ai/"
+  "appUrl": "https://app123.tgcloud.ai/",
+  "notifyMaintenance": false
 }

@@ -41,6 +41,31 @@ func TestFleetAuthorityRequiresEnabledSeparateNumericPair(t *testing.T) {
 	}
 }
 
+func TestFleetSnapshotDropsOldMaintenanceDetailBeforeNewDetail(t *testing.T) {
+	var reports []FleetAlert
+	for at := int64(8); at > 0; at-- {
+		pool := make([]MaintenanceNode, FleetMaxPool)
+		for i := range pool {
+			pool[i] = MaintenanceNode{FleetName: strings.Repeat("Ф", 36), CountryCode: "FI"}
+		}
+		report := MaintenanceAlert(MaintenanceReport{FinishedAt: time.Unix(at, 0), Pool: pool}).fleet
+		reports = append(reports, report)
+	}
+	snapshot := fleetSnapshot{RouterID: "home-test", ObservedAt: 8, Alerts: reports}
+	wire := encodeFleetSnapshot(snapshot)
+	if len(wire) == 0 || len(wire)+len(fleetPrefix) > fleetLimit {
+		t.Fatalf("snapshot did not fit: %d bytes", len(wire))
+	}
+	var decoded fleetSnapshot
+	if err := json.Unmarshal(wire, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Alerts) != len(reports) || decoded.Alerts[0].Report == nil ||
+		decoded.Alerts[len(reports)-1].Report != nil || reports[len(reports)-1].Report == nil {
+		t.Fatal("wire budget discarded recent detail, lost summaries, or modified the journal")
+	}
+}
+
 func TestFleetSendPinsNumericRecipientAndHonorsProviderBackoff(t *testing.T) {
 	sends := 0
 	transport := &telegram{client: &http.Client{Transport: roundTrip(func(request *http.Request) (*http.Response, error) {

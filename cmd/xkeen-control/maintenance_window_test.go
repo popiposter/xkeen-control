@@ -44,7 +44,7 @@ func TestMaintenanceReportUsesEndpointFreeLabelsAndTonightsFigures(t *testing.T)
 		"s2": {LastAttemptAt: start.Add(2 * time.Minute).Format(time.RFC3339), State: "failed", ErrorCode: "fetch-failed"},
 		"s3": {LastAttemptAt: start.Add(-time.Hour).Format(time.RFC3339), LastResult: "updated"},
 	}
-	r := maintenanceReport(m, st, registry, subs, time.FixedZone("MSK", 3*3600))
+	r := maintenanceReport(m, st, registry, nil, subs, time.FixedZone("MSK", 3*3600))
 	if r.Subscriptions != 2 || r.SubscriptionsUpdated != 1 || r.SubscriptionsFailed != 1 || r.Answered != 41 || r.Decision != "best-pool" || r.StartedAt.Hour() != 4 {
 		t.Fatalf("report %+v", r)
 	}
@@ -59,7 +59,7 @@ func TestMaintenanceReportUsesEndpointFreeLabelsAndTonightsFigures(t *testing.T)
 	}
 	// A night whose review did not run reports no figures from older reviews.
 	m.ReviewStarted = false
-	r = maintenanceReport(m, st, registry, subs, time.UTC)
+	r = maintenanceReport(m, st, registry, nil, subs, time.UTC)
 	if r.Answered != 0 || r.Decision != "" || r.Pool[1].Measured || r.Pool[1].Name != "🇩🇪 Frankfurt" {
 		t.Fatalf("stale figures reported %+v", r)
 	}
@@ -68,11 +68,11 @@ func TestMaintenanceReportUsesEndpointFreeLabelsAndTonightsFigures(t *testing.T)
 func TestRecommendOnlyNightKnowsWhenNothingWouldChange(t *testing.T) {
 	m := nativequality.MaintenanceStatus{StartedAt: time.Now().Add(-time.Hour), FinishedAt: time.Now(), SubscriptionsRefreshed: true, ReviewStarted: true, GeodataState: "completed"}
 	st := nativequality.Status{State: "completed", ManualSample: true, ReviewTrigger: "nightly", AppliedState: "not-attempted", ActivePool: []string{"a", "b", "c"}, RecommendedPool: []string{"c", "a", "b"}}
-	if r := maintenanceReport(m, st, nil, nil, time.UTC); !r.Recommended || !r.RecommendationCurrent {
+	if r := maintenanceReport(m, st, nil, nil, nil, time.UTC); !r.Recommended || !r.RecommendationCurrent {
 		t.Fatal("same members not recognised", r)
 	}
 	st.RecommendedPool = []string{"a", "b", "d"}
-	if r := maintenanceReport(m, st, nil, nil, time.UTC); !r.Recommended || r.RecommendationCurrent {
+	if r := maintenanceReport(m, st, nil, nil, nil, time.UTC); !r.Recommended || r.RecommendationCurrent {
 		t.Fatal("a different pool reported as current", r)
 	}
 	if sameMembers(nil, nil) || sameMembers([]string{"a", "a"}, []string{"a", "b"}) || sameMembers([]string{"a", "b"}, []string{"a", "a"}) {
@@ -114,7 +114,7 @@ func TestReportsNeverForwardSecretLikeNames(t *testing.T) {
 	outcome := nativequality.RecoveryStatus{State: "applied", Reason: "selected-member-unusable", Unusable: "proxy-node-00000001", Pool: pool[1:], CheckedAt: time.Now().UTC()}
 	recovery := fmt.Sprint(notifications.RecoveryAlert(recoveryReport(outcome, registry, time.UTC)))
 	m := nativequality.MaintenanceStatus{StartedAt: time.Now().Add(-time.Hour), FinishedAt: time.Now(), ReviewStarted: true, GeodataState: "completed"}
-	nightly := fmt.Sprint(notifications.MaintenanceAlert(maintenanceReport(m, nativequality.Status{ActivePool: pool}, registry, nil, time.UTC)))
+	nightly := fmt.Sprint(notifications.MaintenanceAlert(maintenanceReport(m, nativequality.Status{ActivePool: pool}, registry, nil, nil, time.UTC)))
 	for _, text := range []string{recovery, nightly} {
 		for _, leak := range []string{"deadbeef", "proxy-node-", "198.51.100"} {
 			if strings.Contains(text, leak) {

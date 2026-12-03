@@ -15,12 +15,36 @@ var fleetReleaseVersion = regexp.MustCompile(`^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6
 
 // FleetAlert is the closed Mini App projection of a panel event.
 type FleetAlert struct {
-	At                  int64  `json:"at"`
-	Kind                string `json:"kind"`
-	State               string `json:"state,omitempty"`
-	Version             string `json:"version,omitempty"`
-	SubscriptionsFailed int    `json:"subscriptionsFailed,omitempty"`
-	Valid               int    `json:"valid,omitempty"`
+	At                  int64                   `json:"at"`
+	Kind                string                  `json:"kind"`
+	State               string                  `json:"state,omitempty"`
+	Version             string                  `json:"version,omitempty"`
+	SubscriptionsFailed int                     `json:"subscriptionsFailed,omitempty"`
+	Valid               int                     `json:"valid,omitempty"`
+	Report              *fleetMaintenanceReport `json:"report,omitempty"`
+}
+
+type fleetMaintenanceReport struct {
+	StartedAt            int64                  `json:"startedAt,omitempty"`
+	SubscriptionsOff     bool                   `json:"subscriptionsOff"`
+	Subscriptions        int                    `json:"subscriptions"`
+	SubscriptionsUpdated int                    `json:"subscriptionsUpdated"`
+	Review               string                 `json:"review"`
+	Eligible             int                    `json:"eligible"`
+	Answered             int                    `json:"answered"`
+	SpeedTested          int                    `json:"speedTested"`
+	Decision             string                 `json:"decision"`
+	Applied              string                 `json:"applied"`
+	Geodata              string                 `json:"geodata"`
+	Pool                 []fleetMaintenanceNode `json:"pool"`
+}
+
+type fleetMaintenanceNode struct {
+	Name        string `json:"name,omitempty"`
+	CountryCode string `json:"countryCode,omitempty"`
+	RTTMS       int64  `json:"rttMs,omitempty"`
+	DownKbps    int64  `json:"downKbps,omitempty"`
+	UpKbps      int64  `json:"upKbps,omitempty"`
 }
 
 type fleetAlertPair struct {
