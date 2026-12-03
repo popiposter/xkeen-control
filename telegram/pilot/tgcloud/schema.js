@@ -21,6 +21,11 @@ export const fleetSnapshot = table("fleet_snapshot", {
   body: text("body").notNull()
 });
 
+export const fleetMaintenanceNotice = table("fleet_maintenance_notice", {
+  pairing: text("pairing").primaryKey(),
+  eventAt: integer("event_at").notNull()
+});
+
 export const fleetRequest = table("fleet_request", {
   slot: integer("slot").primaryKey(),
   routerId: text("router_id").notNull(),

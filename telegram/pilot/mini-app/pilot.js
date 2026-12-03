@@ -40,9 +40,12 @@ const alertsTab = document.getElementById("tab-alerts");
 const alertsEmpty = document.getElementById("alerts-empty");
 const alertsList = document.getElementById("alerts-list");
 const alertsUnread = document.getElementById("alerts-unread");
+const alertsStale = document.getElementById("alerts-stale");
+const alertsTargetNote = document.getElementById("alerts-target-note");
 const alertsReadKey = "xkeen-pilot-alerts-read-v1";
 const countries = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["ru"], { type: "region", fallback: "none" }) : null;
 let currentRequest;
+let autoRefreshBlocked = false;
 let routers = [];
 let targetRouter;
 let subscriptionTarget;
@@ -54,6 +57,12 @@ let applyPreview;
 let applyExpiry;
 let applyNotice;
 let seenAlerts = loadSeenAlerts();
+let unreadAlerts = 0;
+const openAlerts = new Set();
+let renderedAlerts;
+const requestedAlert = new URLSearchParams(window.location?.search).get("alert");
+let pendingAlert = /^[a-z0-9][a-z0-9-]{2,23}\/[1-9]\d{0,11}$/.test(requestedAlert ?? "")
+  ? requestedAlert.replace("/", "/maintenance/") : null;
 let activeTab = tabs[0];
 let subscriptionEditor;
 let subscriptionEditorSelection = 0;
@@ -105,32 +114,129 @@ function alertCopy(event) {
   };
 }
 
+function reportDetails(event) {
+  const report = event.report;
+  const details = nodeElement("div", "alert-details");
+  if (!report) {
+    const text = alertCopy(event).detail;
+    details.append(nodeElement("p", "alert-detail", text || (event.kind === "maintenance"
+      ? "Для этого события доступен только общий итог." : event.kind === "release"
+        ? "Обновление можно проверить в панели роутера." : "")));
+    return details;
+  }
+  const geodata = {
+    completed: "Обновлены", failed: "Ошибка обновления", refused: "Роутер занят",
+    skipped: "Пропущено", unavailable: "Недоступны", canceled: "Отменено", disabled: "Выключено"
+  };
+  const decisions = {
+    "already-best": "Текущий пул уже лучший", recommendation: "Готова рекомендация",
+    "best-pool": "Выбран лучший пул", "pool-unchanged": "Пул без изменений",
+    "observatory-repair": "Пул сохранён, проверки ограничены его узлами",
+    "insufficient-valid-results": "Пул сохранён, мало успешных замеров"
+  };
+  const applied = {
+    applied: "Применено и проверено", "no-op": "Перезапуск не потребовался",
+    "not-applied": "Без применения", "inspection-required": "Нужна проверка в панели"
+  };
+  const data = nodeElement("dl", "alert-facts");
+  const add = (title, value) => data.append(nodeElement("dt", "", title), nodeElement("dd", "", value));
+  if (report.startedAt) add("Начало", new Date(report.startedAt * 1000).toLocaleString("ru-RU", {
+    dateStyle: "short", timeStyle: "short"
+  }));
+  add("Подписки", report.subscriptionsOff ? "Обновление выключено" :
+    `Проверено ${report.subscriptions} · изменено ${report.subscriptionsUpdated} · ошибок ${event.subscriptionsFailed ?? 0}`);
+  if (report.review === "ran") {
+    add("Доступность", `Ответили ${report.answered} из ${report.eligible}`);
+    add("Скорость", `Успешных замеров ${event.valid ?? 0} из ${report.speedTested}`);
+  } else add("Замеры", report.review === "disabled" ? "Выключены" : "Не проводились");
+  add("Решение по пулу", [decisions[report.decision] ?? "Результат неизвестен", applied[report.applied]].filter(Boolean).join(" · "));
+  add("Геоданные", geodata[report.geodata] ?? "Результат неизвестен");
+  details.append(data);
+  if (report.pool.length) {
+    const pool = nodeElement("ol", "alert-pool");
+    const rate = value => (value / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 2 }) + " Мбит/с";
+    for (const [index, node] of report.pool.entries()) {
+      const row = nodeElement("li", "alert-pool-node");
+      row.append(nodeElement("span", "node-name", node.name || `Узел ${index + 1}`));
+      const metrics = [nodeCountry(node.countryCode), node.rttMs && `${node.rttMs} мс`,
+        node.downKbps && `↓ ${rate(node.downKbps)}`, node.upKbps && `↑ ${rate(node.upKbps)}`].filter(Boolean);
+      if (metrics.length) row.append(nodeElement("span", "node-meta", metrics.join(" · ")));
+      pool.append(row);
+    }
+    details.append(nodeElement("h3", "", "Активный пул"), pool);
+  }
+  return details;
+}
+
+function showUnread(entries) {
+  if (entries) unreadAlerts = entries.filter(entry => !seenAlerts.has(entry.key)).length;
+  alertsUnread.hidden = unreadAlerts === 0;
+  alertsUnread.dataset.stale = String(autoRefreshBlocked);
+  alertsUnread.textContent = String(unreadAlerts);
+  alertsTab.setAttribute("aria-label", ["Оповещения", unreadAlerts ? `новых ${unreadAlerts}` : "",
+    autoRefreshBlocked ? "данные устарели" : ""].filter(Boolean).join(" · "));
+}
+
 function showAlerts() {
   const entries = routers.flatMap(router => (router.alerts ?? []).map(event => ({
     event, alias: router.alias, key: `${router.routerId}/${event.kind}/${event.version ?? event.at}`
   }))).sort((a, b) => b.event.at - a.event.at);
-  if (!fleet.hidden && activeTab.id === "alerts") {
-    seenAlerts = new Set([...entries.map(entry => entry.key), ...seenAlerts].slice(0, 64));
-    try { window.localStorage.setItem(alertsReadKey, JSON.stringify([...seenAlerts])); } catch {}
+  showUnread(entries);
+  const signature = JSON.stringify(entries);
+  if (signature === renderedAlerts && !pendingAlert) return;
+  renderedAlerts = signature;
+  for (const key of openAlerts) {
+    if (!entries.some(entry => entry.key === key)) openAlerts.delete(key);
   }
-  const unread = entries.filter(entry => !seenAlerts.has(entry.key)).length;
-  alertsUnread.hidden = unread === 0;
-  alertsUnread.textContent = String(unread);
-  alertsTab.setAttribute("aria-label", unread ? `Оповещения · новых ${unread}` : "Оповещения");
   alertsEmpty.hidden = entries.length !== 0;
   alertsList.replaceChildren();
-  for (const { event, alias } of entries) {
-    const { title, detail, attention } = alertCopy(event);
+  const target = fleet.hidden ? null : pendingAlert;
+  if (target) {
+    pendingAlert = null;
+    alertsTargetNote.hidden = entries.some(entry => entry.key === target);
+    showSection(tabs[3], false);
+  }
+  let destination;
+  for (const { event, alias, key } of entries) {
+    const { title, attention } = alertCopy(event);
     const row = nodeElement("li", "alert-row");
     if (attention) row.dataset.attention = "true";
     const date = new Date(event.at * 1000).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
-    row.append(nodeElement("span", "node-name", title), nodeElement("span", "node-meta", `${alias} · ${date}`));
-    if (detail) row.append(nodeElement("span", "alert-detail", detail));
+    const disclosure = nodeElement("details", "alert-disclosure");
+    const summary = nodeElement("summary", "alert-summary");
+    const marker = nodeElement("span", "alert-new", "Новое");
+    marker.hidden = seenAlerts.has(key);
+    summary.append(nodeElement("span", "node-name", title), nodeElement("span", "node-meta", `${alias} · ${date}`), marker);
+    disclosure.append(summary, reportDetails(event));
+    const markRead = () => {
+      if (seenAlerts.has(key)) return;
+      seenAlerts = new Set([key, ...seenAlerts].slice(0, 64));
+      try { window.localStorage.setItem(alertsReadKey, JSON.stringify([...seenAlerts])); } catch {}
+      marker.hidden = true;
+      showUnread(entries);
+    };
+    disclosure.addEventListener("toggle", () => {
+      if (disclosure.open) {
+        openAlerts.add(key);
+        markRead();
+      } else openAlerts.delete(key);
+    });
+    if (target === key || openAlerts.has(key)) disclosure.open = true;
+    if (target === key) {
+      destination = summary;
+      openAlerts.add(key);
+      markRead();
+    }
+    row.append(disclosure);
     alertsList.append(row);
+  }
+  if (destination) {
+    destination.focus({ preventScroll: true });
+    destination.scrollIntoView?.({ block: "nearest" });
   }
 }
 
-function showSection(tab) {
+function showSection(tab, updateAlerts = true) {
   if (tab === activeTab) return;
   activeTab = tab;
   const alertsOpen = tab.id === "alerts";
@@ -142,7 +248,7 @@ function showSection(tab) {
     section.button.tabIndex = selected ? 0 : -1;
     section.panel.hidden = !selected;
   }
-  if (alertsOpen) showAlerts();
+  if (alertsOpen && updateAlerts) showAlerts();
   syncSubscriptionEditor();
   window.scrollTo(0, 0);
 }
@@ -535,21 +641,26 @@ function hideFleet() {
   showAlerts();
 }
 
-function load() {
+function load({ background = false } = {}) {
+  if (background && (autoRefreshBlocked || refresh.disabled || sending || fleet.hidden)) return;
   refresh.disabled = true;
-  startQuality.disabled = true;
-  startSubscriptions.disabled = true;
-  previewApplyButton.disabled = true;
-  time.hidden = true;
-  status.textContent = "Загружаем результат…";
-  if (!sending) {
-    dispatchNotice = undefined;
-    subscriptionNotice = undefined;
+  if (!background) {
+    startQuality.disabled = true;
+    startSubscriptions.disabled = true;
+    previewApplyButton.disabled = true;
+    time.hidden = true;
+    status.textContent = "Загружаем результат…";
+    if (!sending) {
+      dispatchNotice = undefined;
+      subscriptionNotice = undefined;
+    }
   }
   const timeout = setTimeout(() => {
-    hideFleet();
-    status.textContent = "Telegram не вернул статус вовремя.";
     refresh.disabled = false;
+    if (!background) {
+      hideFleet();
+      status.textContent = "Telegram не вернул статус вовремя.";
+    }
   }, 8_000);
   currentRequest = timeout;
   webApp.Serverless.call("getRouter", {}, (error, result) => {
@@ -557,6 +668,14 @@ function load() {
     clearTimeout(timeout);
     refresh.disabled = false;
     if (error) {
+      if (background) {
+        autoRefreshBlocked = error.parameters?.code === "ACCESS_DENIED";
+        if (autoRefreshBlocked) {
+          alertsStale.hidden = false;
+          showUnread();
+        }
+        return;
+      }
       hideFleet();
       status.textContent = error.parameters?.code === "ACCESS_DENIED"
         ? "Откройте Mini App заново из личного меню пилотного бота."
@@ -564,9 +683,12 @@ function load() {
       return;
     }
     if (Array.isArray(result?.routers) && result.routers.length) {
+      autoRefreshBlocked = false;
+      alertsStale.hidden = true;
       showFleet(result.routers);
       return;
     }
+    if (background) return;
     hideFleet();
     status.textContent = Object.hasOwn(labels, result?.state) ? labels[result.state] : "Статус недоступен.";
     const observedAt = result?.answeredAt ?? result?.startedAt;
@@ -628,7 +750,12 @@ if (!webApp?.initData || typeof webApp.Serverless?.call !== "function") {
     if (subscriptionsConfirm.returnValue === "start" && subscriptionTarget && !sending) requestSubscriptionRefresh(subscriptionTarget);
     subscriptionTarget = undefined;
   });
-  refresh.addEventListener("click", load);
+  refresh.addEventListener("click", () => load());
+  const refreshAlerts = () => {
+    if (!document.hidden && webApp.isActive !== false) load({ background: true });
+  };
+  webApp.onEvent?.("activated", refreshAlerts);
+  window.setInterval?.(refreshAlerts, 60_000);
   tabs.forEach((tab, index) => {
     tab.button.addEventListener("click", () => showSection(tab));
     tab.button.addEventListener("keydown", event => {

@@ -56,7 +56,7 @@ func parseUTCOffset(value string) (*time.Location, bool) {
 // from the review status, the node display names and the subscription
 // statuses. Only endpoint-free node labels and measured figures leave the
 // panel.
-func maintenanceReport(m nativequality.MaintenanceStatus, st nativequality.Status, registry []nodes.PublicNode, subscriptions map[string]nodes.AutoRefreshStatus, loc *time.Location) notifications.MaintenanceReport {
+func maintenanceReport(m nativequality.MaintenanceStatus, st nativequality.Status, registry []nodes.PublicNode, identities map[string]nodes.ReportIdentity, subscriptions map[string]nodes.AutoRefreshStatus, loc *time.Location) notifications.MaintenanceReport {
 	if loc == nil {
 		loc = time.Local
 	}
@@ -104,7 +104,8 @@ func maintenanceReport(m nativequality.MaintenanceStatus, st nativequality.Statu
 		return ri != 0 && (rj == 0 || ri < rj)
 	})
 	for i, tag := range pool {
-		entry := notifications.MaintenanceNode{Name: "unknown node"}
+		identity := safeFleetIdentity(identities[tag])
+		entry := notifications.MaintenanceNode{Name: "unknown node", FleetName: identity.Name, CountryCode: identity.CountryCode}
 		if node, ok := names[tag]; ok {
 			entry.Name = nodes.ReportLabel(node, i+1)
 		}

@@ -10,8 +10,10 @@ export async function readConfig() {
   const config = JSON.parse(await readFile(new URL("./pilot.config.json", import.meta.url), "utf8"));
   const { operatorUserId, operatorBotId, operatorUsername, agentBotId, agentUsername, appUrl } = config;
   const ids = [operatorUserId, operatorBotId, agentBotId];
+  const optional = ["routers", "notifyMaintenance"].filter(key => Object.hasOwn(config, key));
   if (
-    Object.keys(config).length !== (Object.hasOwn(config, "routers") ? 7 : 6) ||
+    Object.keys(config).length !== 6 + optional.length ||
+    (optional.includes("notifyMaintenance") && typeof config.notifyMaintenance !== "boolean") ||
     !ids.every(validId) || new Set(ids).size !== ids.length ||
     typeof operatorUsername !== "string" || operatorUsername.trim() !== operatorUsername || !username.test(operatorUsername) ||
     typeof agentUsername !== "string" || agentUsername.trim() !== agentUsername || !username.test(agentUsername) ||
@@ -23,6 +25,7 @@ export async function readConfig() {
   }
   const value = { operatorUserId, operatorBotId, operatorUsername, agentBotId, agentUsername, appUrl };
   if (Object.hasOwn(config, "routers")) value.routers = validatePairings(config.routers, operatorUserId, operatorBotId);
+  if (optional.includes("notifyMaintenance")) value.notifyMaintenance = config.notifyMaintenance;
   return value;
 }
 

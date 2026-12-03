@@ -18,6 +18,39 @@ function exactFields(value, fields) {
     Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
 }
 
+function projectMaintenanceReport(wire, finishedAt) {
+  const counts = ["n", "u", "e", "a", "m"];
+  const fields = [...counts, "off", "r", "d", "p", "g", "l"];
+  if (Object.hasOwn(wire ?? {}, "s")) {
+    if (!validId(wire.s) || wire.s > finishedAt) return null;
+    fields.push("s");
+  }
+  if (!exactFields(wire, fields) || !counts.every(key => Number.isInteger(wire[key]) && wire[key] >= 0 && wire[key] <= 8192) ||
+      typeof wire.off !== "boolean" || !["disabled", "ran", "not-run"].includes(wire.r) ||
+      !["already-best", "recommendation", "best-pool", "pool-unchanged", "observatory-repair", "insufficient-valid-results", "unknown"].includes(wire.d) ||
+      !["applied", "no-op", "not-applied", "inspection-required", "unknown"].includes(wire.p) ||
+      !["completed", "failed", "refused", "unknown", "skipped", "unavailable", "canceled", "disabled"].includes(wire.g) ||
+      !Array.isArray(wire.l) || wire.l.length > 6) return null;
+  const bounds = { r: 60_000, d: 10_000_000, u: 10_000_000 };
+  const names = { n: "name", c: "countryCode", r: "rttMs", d: "downKbps", u: "upKbps" };
+  const pool = [];
+  for (const member of wire.l) {
+    if (member === null || typeof member !== "object" || Array.isArray(member)) return null;
+    const node = {};
+    for (const [key, value] of Object.entries(member)) {
+      if (!Object.hasOwn(names, key) || (Object.hasOwn(bounds, key) && (!validId(value) || value > bounds[key]))) return null;
+      node[names[key]] = value;
+    }
+    stripUnsafeNodeIdentity(node);
+    pool.push(node);
+  }
+  return {
+    startedAt: wire.s, subscriptionsOff: wire.off, subscriptions: wire.n, subscriptionsUpdated: wire.u,
+    review: wire.r, eligible: wire.e, answered: wire.a, speedTested: wire.m,
+    decision: wire.d, applied: wire.p, geodata: wire.g, pool
+  };
+}
+
 function validAlert(event, now) {
   if (!event || !fresh(event.at, now, alertTTL)) return false;
   const keys = ["at", "kind"];
@@ -34,6 +67,7 @@ function validAlert(event, now) {
         if (!validId(event[key]) || event[key] > 8192) return false;
         keys.push(key);
       }
+      if (Object.hasOwn(event, "report")) keys.push("report");
       return exactFields(event, keys) && ["completed", "attention"].includes(event.state);
     default:
       return false;
@@ -90,6 +124,11 @@ function parseSnapshot(message, pairing, now) {
         const key = event.kind + "/" + (event.version ?? event.at);
         if (seen.has(key)) return false;
         seen.add(key);
+        if (Object.hasOwn(event, "report")) {
+          const report = projectMaintenanceReport(event.report, event.at);
+          if (report) event.report = report;
+          else delete event.report;
+        }
         return true;
       });
     }
@@ -145,14 +184,16 @@ export function fleetStore(db, pairings = [], operatorUserId) {
                         AND json_type(fleet_snapshot.body, '$.alerts') = 'array'
              THEN json_set(excluded.body, '$.alerts', json((
                SELECT json_group_array(json(event)) FROM (
-                 SELECT event, MIN(at) AS first_at FROM (
-                   SELECT value AS event, json_extract(value, '$.at') AS at
+                 SELECT COALESCE(MAX(CASE WHEN json_type(raw_event, '$.report') = 'object'
+                                          THEN raw_event END), MIN(raw_event)) AS event,
+                        MIN(at) AS first_at FROM (
+                   SELECT value AS raw_event, json_extract(value, '$.at') AS at
                    FROM json_each(fleet_snapshot.body, '$.alerts')
                    UNION ALL
                    SELECT value AS event, json_extract(value, '$.at') AS at
                    FROM json_each(excluded.body, '$.alerts')
                  ) WHERE at >= :alertCutoff
-                 GROUP BY json_extract(event, '$.kind'), COALESCE(json_extract(event, '$.version'), at)
+                 GROUP BY json_extract(raw_event, '$.kind'), COALESCE(json_extract(raw_event, '$.version'), at)
                  ORDER BY first_at DESC, event DESC LIMIT ${alertLimit}
                )
              )))
@@ -167,6 +208,7 @@ export function fleetStore(db, pairings = [], operatorUserId) {
       );
       if (rowsAffected === 1 && snapshot.apply) await retainApplyResult(db, slot + 1, pairing, snapshot);
       await pruneAlerts(now);
+      if (rowsAffected === 1) return { pairing, alerts: snapshot.alerts ?? [] };
     },
 
     async list(now) {

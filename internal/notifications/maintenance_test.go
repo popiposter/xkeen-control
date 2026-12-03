@@ -15,7 +15,7 @@ func TestMaintenanceAlertEscapesNamesAndUsesClosedCodes(t *testing.T) {
 	report := MaintenanceReport{StartedAt: start, FinishedAt: start.Add(38 * time.Minute), Subscriptions: 2, SubscriptionsUpdated: 1,
 		Eligible: 46, Answered: 41, SpeedTested: 18, Valid: 15, ReviewStarted: true, Decision: "best-pool", Applied: "applied", Geodata: "completed"}
 	report.Pool = []MaintenanceNode{
-		{Name: "🇩🇪 <b>evil</b> & co", RTTMS: 48, DownBPS: 116e6 / 8, UpBPS: 34e6 / 8, Measured: true},
+		{Name: "🇩🇪 <b>evil</b> & co", FleetName: "Frankfurt", CountryCode: "DE", RTTMS: 48, DownBPS: 116e6 / 8, UpBPS: 34e6 / 8, Measured: true},
 		{Name: strings.Repeat("x", 60) + "\x07", Measured: false},
 	}
 	alert := MaintenanceAlert(report)
@@ -30,6 +30,13 @@ func TestMaintenanceAlertEscapesNamesAndUsesClosedCodes(t *testing.T) {
 	}
 	if strings.Contains(text, "<b>evil") || strings.Contains(text, "\x07") || strings.Contains(text, strings.Repeat("x", 41)) {
 		t.Fatal("unescaped or unbounded name", text)
+	}
+	details := alert.fleet.Report
+	if details == nil || details.StartedAt != start.Unix() || details.SubscriptionsUpdated != 1 ||
+		details.Decision != "best-pool" || details.Geodata != "completed" || len(details.Pool) != 2 ||
+		details.Pool[0] != (fleetMaintenanceNode{Name: "Frankfurt", CountryCode: "DE", RTTMS: 48, DownKbps: 116000, UpKbps: 34000}) ||
+		details.Pool[1] != (fleetMaintenanceNode{}) {
+		t.Fatalf("unexpected safe maintenance projection: %+v", details)
 	}
 	report.Geodata, report.Decision = "rm -rf", "something"
 	text = MaintenanceAlert(report).text

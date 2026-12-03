@@ -6,6 +6,7 @@ import (
 	"hash/fnv"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -179,8 +180,8 @@ func runFleet(ctx context.Context, path string, t *telegram, observe func(contex
 }
 
 func (t *telegram) sendFleet(ctx context.Context, value fleetAuthority, snapshot fleetSnapshot) time.Duration {
-	data, err := json.Marshal(snapshot)
-	if err != nil || len(data)+len(fleetPrefix) > fleetLimit || ctx.Err() != nil {
+	data := encodeFleetSnapshot(snapshot)
+	if data == nil || ctx.Err() != nil {
 		return 0
 	}
 	result, err := t.postMessage(ctx, value.BotToken, telegramMessage{
@@ -193,4 +194,47 @@ func (t *telegram) sendFleet(ctx context.Context, value fleetAuthority, snapshot
 		}
 	}
 	return 0
+}
+
+func encodeFleetSnapshot(snapshot fleetSnapshot) []byte {
+	fits := func(data []byte) bool { return len(data)+len(fleetPrefix) <= fleetLimit }
+	data, err := json.Marshal(snapshot)
+	if err != nil {
+		return nil
+	}
+	if fits(data) {
+		return data
+	}
+	// Preserve the base heartbeat and the newest detailed report. The relay
+	// already retains earlier alerts, so history can yield before new detail.
+	snapshot.Alerts = slices.Clone(snapshot.Alerts)
+	newest := slices.IndexFunc(snapshot.Alerts, func(alert FleetAlert) bool { return alert.Report != nil })
+	for i := len(snapshot.Alerts) - 1; i >= 0; i-- {
+		if i != newest && snapshot.Alerts[i].Report != nil {
+			snapshot.Alerts[i].Report = nil
+			data, _ = json.Marshal(snapshot)
+			if fits(data) {
+				return data
+			}
+		}
+	}
+	for len(snapshot.Alerts) > 0 {
+		oldest := len(snapshot.Alerts) - 1
+		if oldest == newest && oldest > 0 {
+			oldest--
+		}
+		if oldest == newest && snapshot.Alerts[oldest].Report != nil {
+			snapshot.Alerts[oldest].Report = nil
+		} else {
+			snapshot.Alerts = slices.Delete(snapshot.Alerts, oldest, oldest+1)
+			if oldest < newest {
+				newest--
+			}
+		}
+		data, _ = json.Marshal(snapshot)
+		if fits(data) {
+			return data
+		}
+	}
+	return nil
 }

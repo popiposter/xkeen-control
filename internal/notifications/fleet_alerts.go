@@ -15,12 +15,38 @@ var fleetReleaseVersion = regexp.MustCompile(`^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6
 
 // FleetAlert is the closed Mini App projection of a panel event.
 type FleetAlert struct {
-	At                  int64  `json:"at"`
-	Kind                string `json:"kind"`
-	State               string `json:"state,omitempty"`
-	Version             string `json:"version,omitempty"`
-	SubscriptionsFailed int    `json:"subscriptionsFailed,omitempty"`
-	Valid               int    `json:"valid,omitempty"`
+	At                  int64                   `json:"at"`
+	Kind                string                  `json:"kind"`
+	State               string                  `json:"state,omitempty"`
+	Version             string                  `json:"version,omitempty"`
+	SubscriptionsFailed int                     `json:"subscriptionsFailed,omitempty"`
+	Valid               int                     `json:"valid,omitempty"`
+	Report              *fleetMaintenanceReport `json:"report,omitempty"`
+}
+
+// The relay expands these wire keys before storing or displaying the report.
+// The short keys leave room for a full pool and ranking in the same heartbeat.
+type fleetMaintenanceReport struct {
+	StartedAt            int64                  `json:"s,omitempty"`
+	SubscriptionsOff     bool                   `json:"off"`
+	Subscriptions        int                    `json:"n"`
+	SubscriptionsUpdated int                    `json:"u"`
+	Review               string                 `json:"r"`
+	Eligible             int                    `json:"e"`
+	Answered             int                    `json:"a"`
+	SpeedTested          int                    `json:"m"`
+	Decision             string                 `json:"d"`
+	Applied              string                 `json:"p"`
+	Geodata              string                 `json:"g"`
+	Pool                 []fleetMaintenanceNode `json:"l"`
+}
+
+type fleetMaintenanceNode struct {
+	Name        string `json:"n,omitempty"`
+	CountryCode string `json:"c,omitempty"`
+	RTTMS       int64  `json:"r,omitempty"`
+	DownKbps    int64  `json:"d,omitempty"`
+	UpKbps      int64  `json:"u,omitempty"`
 }
 
 type fleetAlertPair struct {

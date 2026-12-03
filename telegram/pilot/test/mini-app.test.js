@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 const source = await readFile(new URL("../mini-app/pilot.js", import.meta.url), "utf8");
 
-function openApp(webApp, localStorage) {
+function openApp(webApp, localStorage, search = "") {
   function container() {
     return {
       value: "",
@@ -26,8 +26,10 @@ function openApp(webApp, localStorage) {
     "router-context": { hidden: false },
     "router-timestamp": {},
     "alerts-empty": {},
+    "alerts-target-note": { hidden: true },
     "alerts-list": container(),
-    "alerts-unread": {},
+    "alerts-unread": { dataset: {} },
+    "alerts-stale": { hidden: true },
     fleet: { hidden: true },
     "pilot-title": { hidden: false },
     router: container(),
@@ -90,8 +92,9 @@ function openApp(webApp, localStorage) {
   const timers = new Map();
   let nextTimer = 1;
   runInNewContext(source, {
-    window: { Telegram: webApp && { WebApp: webApp }, localStorage, scrollTo() {} },
+    window: { Telegram: webApp && { WebApp: webApp }, localStorage, location: { search }, scrollTo() {} },
     document: { documentElement: { dataset: {} }, getElementById: id => elements[id], createElement: container },
+    URLSearchParams,
     setTimeout(handler) {
       const id = nextTimer++;
       timers.set(id, handler);
@@ -108,7 +111,7 @@ test("standalone page requires an authenticated Telegram launch", () => {
   assert.equal(refresh.disabled, true);
 });
 
-test("bottom navigation keeps the selected router while the bell shows and reads fleet-wide alerts", () => {
+test("the bell keeps unopened fleet alerts unread and the router selection intact", () => {
   const saved = new Map();
   const storage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
   const app = {
@@ -136,12 +139,15 @@ test("bottom navigation keeps the selected router while the bell shows and reads
   assert.equal(view["section-overview"].hidden, true);
   assert.equal(view["router-context"].hidden, true);
   assert.equal(view["tab-alerts"]["aria-selected"], "true");
-  assert.equal(view["alerts-unread"].hidden, true);
-  const [first, second] = view["alerts-list"].children;
-  assert.match(first.children[0].textContent, /с замечаниями/);
-  assert.match(first.children[1].textContent, /^Дача/);
-  assert.match(first.children[2].textContent, /Ошибки подписок · 2/);
-  assert.match(second.children[0].textContent, /0\.4\.32/);
+  assert.equal(view["alerts-unread"].textContent, "2");
+  const [first, second] = view["alerts-list"].children.map(row => row.children[0]);
+  assert.match(first.children[0].children[0].textContent, /с замечаниями/);
+  assert.match(first.children[0].children[1].textContent, /^Дача/);
+  assert.match(first.children[1].children[0].textContent, /Ошибки подписок · 2/);
+  assert.match(second.children[0].children[0].textContent, /0\.4\.32/);
+  first.open = true;
+  first.toggle();
+  assert.equal(view["alerts-unread"].textContent, "1");
   let handled = false;
   view["tab-alerts"].keydown({ key: "ArrowRight", preventDefault() { handled = true; } });
   assert.equal(handled, true);
@@ -150,7 +156,72 @@ test("bottom navigation keeps the selected router while the bell shows and reads
   assert.equal(view["router-context"].hidden, false);
   view.refresh.click();
   assert.equal(view.router.value, "remote-fixture");
-  assert.equal(openApp(app, storage)["alerts-unread"].hidden, true);
+  assert.equal(openApp(app, storage)["alerts-unread"].textContent, "1");
+});
+
+test("notification opens one matching report, and activation finds new fleet alerts", () => {
+  const at = 1_800_000_060;
+  const maintenance = { kind: "maintenance", state: "completed", at, report: {
+    subscriptions: 3, subscriptionsOff: false, subscriptionsUpdated: 1, eligible: 12, answered: 10,
+    speedTested: 6, geodata: "completed", review: "ran", decision: "pool-unchanged", applied: "no-op",
+    pool: [{ name: "Oslo 2", countryCode: "NO", rttMs: 42, downKbps: 50123 }]
+  } };
+  const routers = [
+    { routerId: "home-fixture", alias: "Дом", connection: "online", alerts: [maintenance] },
+    { routerId: "remote-fixture", alias: "Дача", connection: "online", alerts: [maintenance] }
+  ];
+  const listeners = {};
+  const app = {
+    initData: "synthetic", ready() {},
+    onEvent(event, handler) { listeners[event] = handler; },
+    Serverless: { call(_name, _input, reply) { reply(null, { routers }); } }
+  };
+  const view = openApp(app, undefined, "?alert=remote-fixture%2F" + at);
+  const [home, remote] = view["alerts-list"].children.map(row => row.children[0]);
+  assert.equal(view["section-alerts"].hidden, false);
+  assert.equal(view["alerts-unread"].textContent, "1");
+  assert.equal(home.open, undefined);
+  assert.equal(remote.open, true);
+  assert.equal(remote.children[0].focused, true);
+  assert.match(remote.children[1].children[2].children[0].children[0].textContent, /Oslo 2/);
+  routers[0].alerts.push({ kind: "release", version: "0.5.0", at: at + 1 });
+  listeners.activated();
+  assert.equal(view["alerts-unread"].textContent, "2");
+  assert.equal(view["alerts-list"].children[2].children[0].open, true);
+  const expired = openApp(app, undefined, "?alert=remote-fixture%2F" + (at - 1));
+  assert.equal(expired["alerts-target-note"].hidden, false);
+  assert.equal(expired["alerts-unread"].textContent, "3");
+});
+
+test("expired launch data visibly marks the alert counter stale without clearing the rendered report", () => {
+  const listeners = {};
+  let expired = false;
+  let calls = 0;
+  const routers = [{
+    routerId: "home-fixture", alias: "Дом", connection: "online",
+    alerts: [{ kind: "release", version: "0.5.0", at: 1_800_000_000 }]
+  }];
+  const app = {
+    initData: "synthetic", ready() {},
+    onEvent(event, handler) { listeners[event] = handler; },
+    Serverless: {
+      call(_name, _input, reply) {
+        calls++;
+        if (expired) reply({ parameters: { code: "ACCESS_DENIED" } });
+        else reply(null, { routers });
+      }
+    }
+  };
+  const view = openApp(app);
+  assert.equal(view["alerts-stale"].hidden, true);
+  expired = true;
+  listeners.activated();
+  assert.equal(view["alerts-stale"].hidden, false);
+  assert.equal(view["alerts-unread"].textContent, "1");
+  assert.match(view["tab-alerts"]["aria-label"], /устарели/);
+  assert.equal(view.fleet.hidden, false);
+  listeners.activated();
+  assert.equal(calls, 2);
 });
 
 test("subscription refresh confirms the chosen router and renders its distinct outcome", () => {
