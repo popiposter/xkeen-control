@@ -40,6 +40,7 @@ const alertsTab = document.getElementById("tab-alerts");
 const alertsEmpty = document.getElementById("alerts-empty");
 const alertsList = document.getElementById("alerts-list");
 const alertsUnread = document.getElementById("alerts-unread");
+const alertsStale = document.getElementById("alerts-stale");
 const alertsTargetNote = document.getElementById("alerts-target-note");
 const alertsReadKey = "xkeen-pilot-alerts-read-v1";
 const countries = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["ru"], { type: "region", fallback: "none" }) : null;
@@ -56,6 +57,7 @@ let applyPreview;
 let applyExpiry;
 let applyNotice;
 let seenAlerts = loadSeenAlerts();
+let unreadAlerts = 0;
 const openAlerts = new Set();
 let renderedAlerts;
 const requestedAlert = new URLSearchParams(window.location?.search).get("alert");
@@ -167,10 +169,12 @@ function reportDetails(event) {
 }
 
 function showUnread(entries) {
-  const unread = entries.filter(entry => !seenAlerts.has(entry.key)).length;
-  alertsUnread.hidden = unread === 0;
-  alertsUnread.textContent = String(unread);
-  alertsTab.setAttribute("aria-label", unread ? `Оповещения · новых ${unread}` : "Оповещения");
+  if (entries) unreadAlerts = entries.filter(entry => !seenAlerts.has(entry.key)).length;
+  alertsUnread.hidden = unreadAlerts === 0;
+  alertsUnread.dataset.stale = String(autoRefreshBlocked);
+  alertsUnread.textContent = String(unreadAlerts);
+  alertsTab.setAttribute("aria-label", ["Оповещения", unreadAlerts ? `новых ${unreadAlerts}` : "",
+    autoRefreshBlocked ? "данные устарели" : ""].filter(Boolean).join(" · "));
 }
 
 function showAlerts() {
@@ -666,6 +670,10 @@ function load({ background = false } = {}) {
     if (error) {
       if (background) {
         autoRefreshBlocked = error.parameters?.code === "ACCESS_DENIED";
+        if (autoRefreshBlocked) {
+          alertsStale.hidden = false;
+          showUnread();
+        }
         return;
       }
       hideFleet();
@@ -676,6 +684,7 @@ function load({ background = false } = {}) {
     }
     if (Array.isArray(result?.routers) && result.routers.length) {
       autoRefreshBlocked = false;
+      alertsStale.hidden = true;
       showFleet(result.routers);
       return;
     }

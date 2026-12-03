@@ -18,24 +18,37 @@ function exactFields(value, fields) {
     Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
 }
 
-function validMaintenanceReport(report, finishedAt) {
-  const counts = ["subscriptions", "subscriptionsUpdated", "eligible", "answered", "speedTested"];
-  const fields = [...counts, "subscriptionsOff", "review", "decision", "applied", "geodata", "pool"];
-  if (Object.hasOwn(report ?? {}, "startedAt")) {
-    if (!validId(report.startedAt) || report.startedAt > finishedAt) return false;
-    fields.push("startedAt");
+function projectMaintenanceReport(wire, finishedAt) {
+  const counts = ["n", "u", "e", "a", "m"];
+  const fields = [...counts, "off", "r", "d", "p", "g", "l"];
+  if (Object.hasOwn(wire ?? {}, "s")) {
+    if (!validId(wire.s) || wire.s > finishedAt) return null;
+    fields.push("s");
   }
-  return exactFields(report, fields) && counts.every(key => Number.isInteger(report[key]) && report[key] >= 0 && report[key] <= 8192) &&
-    typeof report.subscriptionsOff === "boolean" && ["disabled", "ran", "not-run"].includes(report.review) &&
-    ["already-best", "recommendation", "best-pool", "pool-unchanged", "observatory-repair", "insufficient-valid-results", "unknown"].includes(report.decision) &&
-    ["applied", "no-op", "not-applied", "inspection-required", "unknown"].includes(report.applied) &&
-    ["completed", "failed", "refused", "unknown", "skipped", "unavailable", "canceled", "disabled"].includes(report.geodata) &&
-    Array.isArray(report.pool) && report.pool.length <= 6 && report.pool.every(member => {
-      const bounds = { rttMs: 60_000, downKbps: 10_000_000, upKbps: 10_000_000 };
-      return member !== null && typeof member === "object" && !Array.isArray(member) &&
-        Object.keys(member).every(key => key === "name" || key === "countryCode" ||
-          Object.hasOwn(bounds, key) && validId(member[key]) && member[key] <= bounds[key]);
-    });
+  if (!exactFields(wire, fields) || !counts.every(key => Number.isInteger(wire[key]) && wire[key] >= 0 && wire[key] <= 8192) ||
+      typeof wire.off !== "boolean" || !["disabled", "ran", "not-run"].includes(wire.r) ||
+      !["already-best", "recommendation", "best-pool", "pool-unchanged", "observatory-repair", "insufficient-valid-results", "unknown"].includes(wire.d) ||
+      !["applied", "no-op", "not-applied", "inspection-required", "unknown"].includes(wire.p) ||
+      !["completed", "failed", "refused", "unknown", "skipped", "unavailable", "canceled", "disabled"].includes(wire.g) ||
+      !Array.isArray(wire.l) || wire.l.length > 6) return null;
+  const bounds = { r: 60_000, d: 10_000_000, u: 10_000_000 };
+  const names = { n: "name", c: "countryCode", r: "rttMs", d: "downKbps", u: "upKbps" };
+  const pool = [];
+  for (const member of wire.l) {
+    if (member === null || typeof member !== "object" || Array.isArray(member)) return null;
+    const node = {};
+    for (const [key, value] of Object.entries(member)) {
+      if (!Object.hasOwn(names, key) || (Object.hasOwn(bounds, key) && (!validId(value) || value > bounds[key]))) return null;
+      node[names[key]] = value;
+    }
+    stripUnsafeNodeIdentity(node);
+    pool.push(node);
+  }
+  return {
+    startedAt: wire.s, subscriptionsOff: wire.off, subscriptions: wire.n, subscriptionsUpdated: wire.u,
+    review: wire.r, eligible: wire.e, answered: wire.a, speedTested: wire.m,
+    decision: wire.d, applied: wire.p, geodata: wire.g, pool
+  };
 }
 
 function validAlert(event, now) {
@@ -112,7 +125,8 @@ function parseSnapshot(message, pairing, now) {
         if (seen.has(key)) return false;
         seen.add(key);
         if (Object.hasOwn(event, "report")) {
-          if (validMaintenanceReport(event.report, event.at)) event.report.pool.forEach(stripUnsafeNodeIdentity);
+          const report = projectMaintenanceReport(event.report, event.at);
+          if (report) event.report = report;
           else delete event.report;
         }
         return true;
@@ -194,7 +208,7 @@ export function fleetStore(db, pairings = [], operatorUserId) {
       );
       if (rowsAffected === 1 && snapshot.apply) await retainApplyResult(db, slot + 1, pairing, snapshot);
       await pruneAlerts(now);
-      if (rowsAffected === 1) return { slot: slot + 1, pairing, alerts: snapshot.alerts ?? [] };
+      if (rowsAffected === 1) return { pairing, alerts: snapshot.alerts ?? [] };
     },
 
     async list(now) {

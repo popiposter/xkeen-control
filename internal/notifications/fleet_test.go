@@ -66,6 +66,49 @@ func TestFleetSnapshotDropsOldMaintenanceDetailBeforeNewDetail(t *testing.T) {
 	}
 }
 
+func TestFullFleetHeartbeatKeepsNewestNightlyReport(t *testing.T) {
+	const now = 1_800_000_000
+	name := strings.Repeat("Ф", 36)
+	members := make([]FleetMember, FleetMaxPool)
+	candidates := make([]FleetQualityCandidate, FleetMaxPool)
+	nodes := make([]MaintenanceNode, FleetMaxPool)
+	for i := range members {
+		members[i] = FleetMember{State: "up", RTTMS: 60_000, Name: name, CountryCode: "FI"}
+		candidates[i] = FleetQualityCandidate{RTTMS: 60_000, DownloadMbps: 99_999.9, UploadMbps: 99_999.9, Name: name, CountryCode: "FI"}
+		nodes[i] = MaintenanceNode{FleetName: name, CountryCode: "FI", RTTMS: 60_000, DownBPS: 1.25e9, UpBPS: 1.25e9, Measured: true}
+	}
+	newest := MaintenanceAlert(MaintenanceReport{
+		StartedAt: time.Unix(now-3600, 0), FinishedAt: time.Unix(now, 0), Pool: nodes,
+		Subscriptions: 8192, SubscriptionsUpdated: 8192, SubscriptionsFailed: 8192, ReviewStarted: true,
+		Eligible: 8192, Answered: 8192, SpeedTested: 8192, Valid: 8192,
+		Geodata: "unavailable", Decision: "insufficient-valid-results", Applied: "inspection-required",
+	}).fleet
+	alerts := []FleetAlert{newest}
+	for i := 1; i < fleetAlertLimit; i++ {
+		alerts = append(alerts, FleetAlert{At: now - int64(i), Kind: "maintenance", State: "attention", Valid: 8192, SubscriptionsFailed: 8192})
+	}
+	epoch := strings.Repeat("a", 32)
+	snapshot := fleetSnapshot{
+		RouterID: strings.Repeat("z", 24), ObservedAt: now,
+		FleetObservation: FleetObservation{XrayRunning: true, Observatory: true, PoolState: "resolved", Pool: members, Selected: 6, Alerts: alerts},
+		QualityEnabled:   true, QualityEpoch: epoch,
+		Quality:      &FleetQuality{IssuedAt: now - 60, FinishedAt: now, State: "completed", Eligible: 8192, Probed: 8192, Measured: 8192, Candidates: candidates},
+		RefreshEpoch: epoch, Refresh: &FleetRefresh{IssuedAt: now - 90, State: "completed", Total: 32, Changed: 10, Unchanged: 10, Deferred: 10, Review: 1, Failed: 1},
+		ApplyOffer: &FleetApplyOffer{Ref: epoch, Retained: []int{1, 2, 3, 4, 5, 6}},
+		Apply:      &FleetApplyStatus{IssuedAt: now - 30, State: "inspection-required"},
+	}
+	wire := encodeFleetSnapshot(snapshot)
+	var got fleetSnapshot
+	if err := json.Unmarshal(wire, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(wire)+len(fleetPrefix) > fleetLimit || len(got.Alerts) == 0 || got.Alerts[0].Report == nil ||
+		len(got.Alerts[0].Report.Pool) != FleetMaxPool || got.Quality.Candidates[5].Name != name ||
+		got.Pool[5].Name != name || got.ApplyOffer.Ref != epoch || *got.Refresh != *snapshot.Refresh || *got.Apply != *snapshot.Apply {
+		t.Fatalf("wire budget lost detailed report or fleet action evidence (%d bytes)", len(wire)+len(fleetPrefix))
+	}
+}
+
 func TestFleetSendPinsNumericRecipientAndHonorsProviderBackoff(t *testing.T) {
 	sends := 0
 	transport := &telegram{client: &http.Client{Transport: roundTrip(func(request *http.Request) (*http.Response, error) {

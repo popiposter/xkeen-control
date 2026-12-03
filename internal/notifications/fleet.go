@@ -205,11 +205,12 @@ func encodeFleetSnapshot(snapshot fleetSnapshot) []byte {
 	if fits(data) {
 		return data
 	}
-	// Preserve the base heartbeat. Under pressure omit detail from the oldest
-	// reports first. The relay retains reports it has already received.
+	// Preserve the base heartbeat and the newest detailed report. The relay
+	// already retains earlier alerts, so history can yield before new detail.
 	snapshot.Alerts = slices.Clone(snapshot.Alerts)
+	newest := slices.IndexFunc(snapshot.Alerts, func(alert FleetAlert) bool { return alert.Report != nil })
 	for i := len(snapshot.Alerts) - 1; i >= 0; i-- {
-		if snapshot.Alerts[i].Report != nil {
+		if i != newest && snapshot.Alerts[i].Report != nil {
 			snapshot.Alerts[i].Report = nil
 			data, _ = json.Marshal(snapshot)
 			if fits(data) {
@@ -218,7 +219,18 @@ func encodeFleetSnapshot(snapshot fleetSnapshot) []byte {
 		}
 	}
 	for len(snapshot.Alerts) > 0 {
-		snapshot.Alerts = snapshot.Alerts[:len(snapshot.Alerts)-1]
+		oldest := len(snapshot.Alerts) - 1
+		if oldest == newest && oldest > 0 {
+			oldest--
+		}
+		if oldest == newest && snapshot.Alerts[oldest].Report != nil {
+			snapshot.Alerts[oldest].Report = nil
+		} else {
+			snapshot.Alerts = slices.Delete(snapshot.Alerts, oldest, oldest+1)
+			if oldest < newest {
+				newest--
+			}
+		}
 		data, _ = json.Marshal(snapshot)
 		if fits(data) {
 			return data

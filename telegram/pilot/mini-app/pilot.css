@@ -102,6 +102,8 @@ button:enabled:hover, select:hover { border-color: var(--accent); background: va
 .section-tabs svg { display: block; width: 1.36rem; height: 1.36rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .bell-icon { position: relative; }
 .alerts-unread { position: absolute; top: -.28rem; left: .96rem; min-width: 1.22rem; padding-inline: .24rem; border: 1px solid var(--canvas); border-radius: .75rem; background: var(--accent); color: var(--canvas); font-size: .72rem; font-weight: 750; line-height: 1.15rem; text-align: center; }
+.alerts-unread[data-stale="true"] { background: var(--muted); }
+.alerts-stale { margin-top: .75rem; color: var(--warn); font-size: .85rem; }
 [role="tabpanel"] { margin-top: 1.2rem; scroll-margin-bottom: calc(var(--menu-height) + var(--menu-inset) + 1rem); }
 [role="tabpanel"].alerts { margin-top: 0; }
 .section-note, .alert-detail { color: var(--muted); font-size: .85rem; }

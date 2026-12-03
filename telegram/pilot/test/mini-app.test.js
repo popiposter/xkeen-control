@@ -28,7 +28,8 @@ function openApp(webApp, localStorage, search = "") {
     "alerts-empty": {},
     "alerts-target-note": { hidden: true },
     "alerts-list": container(),
-    "alerts-unread": {},
+    "alerts-unread": { dataset: {} },
+    "alerts-stale": { hidden: true },
     fleet: { hidden: true },
     "pilot-title": { hidden: false },
     router: container(),
@@ -190,6 +191,37 @@ test("notification opens one matching report, and activation finds new fleet ale
   const expired = openApp(app, undefined, "?alert=remote-fixture%2F" + (at - 1));
   assert.equal(expired["alerts-target-note"].hidden, false);
   assert.equal(expired["alerts-unread"].textContent, "3");
+});
+
+test("expired launch data visibly marks the alert counter stale without clearing the rendered report", () => {
+  const listeners = {};
+  let expired = false;
+  let calls = 0;
+  const routers = [{
+    routerId: "home-fixture", alias: "Дом", connection: "online",
+    alerts: [{ kind: "release", version: "0.5.0", at: 1_800_000_000 }]
+  }];
+  const app = {
+    initData: "synthetic", ready() {},
+    onEvent(event, handler) { listeners[event] = handler; },
+    Serverless: {
+      call(_name, _input, reply) {
+        calls++;
+        if (expired) reply({ parameters: { code: "ACCESS_DENIED" } });
+        else reply(null, { routers });
+      }
+    }
+  };
+  const view = openApp(app);
+  assert.equal(view["alerts-stale"].hidden, true);
+  expired = true;
+  listeners.activated();
+  assert.equal(view["alerts-stale"].hidden, false);
+  assert.equal(view["alerts-unread"].textContent, "1");
+  assert.match(view["tab-alerts"]["aria-label"], /устарели/);
+  assert.equal(view.fleet.hidden, false);
+  listeners.activated();
+  assert.equal(calls, 2);
 });
 
 test("subscription refresh confirms the chosen router and renders its distinct outcome", () => {

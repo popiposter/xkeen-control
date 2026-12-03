@@ -24,27 +24,29 @@ type FleetAlert struct {
 	Report              *fleetMaintenanceReport `json:"report,omitempty"`
 }
 
+// The relay expands these wire keys before storing or displaying the report.
+// The short keys leave room for a full pool and ranking in the same heartbeat.
 type fleetMaintenanceReport struct {
-	StartedAt            int64                  `json:"startedAt,omitempty"`
-	SubscriptionsOff     bool                   `json:"subscriptionsOff"`
-	Subscriptions        int                    `json:"subscriptions"`
-	SubscriptionsUpdated int                    `json:"subscriptionsUpdated"`
-	Review               string                 `json:"review"`
-	Eligible             int                    `json:"eligible"`
-	Answered             int                    `json:"answered"`
-	SpeedTested          int                    `json:"speedTested"`
-	Decision             string                 `json:"decision"`
-	Applied              string                 `json:"applied"`
-	Geodata              string                 `json:"geodata"`
-	Pool                 []fleetMaintenanceNode `json:"pool"`
+	StartedAt            int64                  `json:"s,omitempty"`
+	SubscriptionsOff     bool                   `json:"off"`
+	Subscriptions        int                    `json:"n"`
+	SubscriptionsUpdated int                    `json:"u"`
+	Review               string                 `json:"r"`
+	Eligible             int                    `json:"e"`
+	Answered             int                    `json:"a"`
+	SpeedTested          int                    `json:"m"`
+	Decision             string                 `json:"d"`
+	Applied              string                 `json:"p"`
+	Geodata              string                 `json:"g"`
+	Pool                 []fleetMaintenanceNode `json:"l"`
 }
 
 type fleetMaintenanceNode struct {
-	Name        string `json:"name,omitempty"`
-	CountryCode string `json:"countryCode,omitempty"`
-	RTTMS       int64  `json:"rttMs,omitempty"`
-	DownKbps    int64  `json:"downKbps,omitempty"`
-	UpKbps      int64  `json:"upKbps,omitempty"`
+	Name        string `json:"n,omitempty"`
+	CountryCode string `json:"c,omitempty"`
+	RTTMS       int64  `json:"r,omitempty"`
+	DownKbps    int64  `json:"d,omitempty"`
+	UpKbps      int64  `json:"u,omitempty"`
 }
 
 type fleetAlertPair struct {

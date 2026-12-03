@@ -22,10 +22,7 @@ export const fleetSnapshot = table("fleet_snapshot", {
 });
 
 export const fleetMaintenanceNotice = table("fleet_maintenance_notice", {
-  slot: integer("slot").primaryKey(),
-  routerId: text("router_id").notNull(),
-  agentId: integer("agent_id").notNull(),
-  ownerId: integer("owner_id").notNull(),
+  pairing: text("pairing").primaryKey(),
   eventAt: integer("event_at").notNull()
 });
 

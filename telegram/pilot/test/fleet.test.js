@@ -31,8 +31,7 @@ function fixture(t, withApply = false) {
   sqlite.exec(`CREATE TABLE fleet_snapshot (slot INTEGER PRIMARY KEY,
     router_id TEXT NOT NULL, agent_id INTEGER NOT NULL, observed_at INTEGER NOT NULL,
     received_at INTEGER NOT NULL, message_id INTEGER NOT NULL, body TEXT NOT NULL)`);
-  sqlite.exec(`CREATE TABLE fleet_maintenance_notice (slot INTEGER PRIMARY KEY,
-    router_id TEXT NOT NULL, agent_id INTEGER NOT NULL, owner_id INTEGER NOT NULL, event_at INTEGER NOT NULL)`);
+  sqlite.exec(`CREATE TABLE fleet_maintenance_notice (pairing TEXT PRIMARY KEY, event_at INTEGER NOT NULL)`);
   sqlite.exec(`CREATE TABLE fleet_request (slot INTEGER PRIMARY KEY,
     router_id TEXT NOT NULL, agent_id INTEGER NOT NULL, issued_at INTEGER NOT NULL,
     epoch TEXT NOT NULL DEFAULT '', state TEXT NOT NULL)`);
@@ -68,12 +67,14 @@ test("nightly details are validated and retained, and one fresh private notice i
     }
   };
   const event = { at: now - 60, kind: "maintenance", state: "attention", subscriptionsFailed: 2, valid: 5 };
-  const report = {
+  const expectedReport = {
     startedAt: now - 180, subscriptions: 4, subscriptionsUpdated: 1, subscriptionsOff: false,
     review: "ran", eligible: 12, answered: 7, speedTested: 6,
     decision: "pool-unchanged", applied: "no-op", geodata: "completed",
-    pool: [{ name: "Oslo 2", countryCode: "NO", rttMs: 42, downKbps: 50000 }, { name: "private.example" }]
+    pool: [{ name: "Oslo 2", countryCode: "NO", rttMs: 42, downKbps: 50000 }, {}]
   };
+  const report = { s: now - 180, n: 4, u: 1, off: false, r: "ran", e: 12, a: 7, m: 6,
+    d: "pool-unchanged", p: "no-op", g: "completed", l: [{ n: "Oslo 2", c: "NO", r: 42, d: 50000 }, { n: "private.example" }] };
   const receive = (pair, alerts, at, seq) => fleet.receive(message(pair, { alerts }, at, seq), at);
   const accepted = await receive(home, [{ ...event, report }], now, 42);
   await sendMaintenanceNotice(db, api, { ...config, notifyMaintenance: false }, accepted, now);
@@ -93,8 +94,18 @@ test("nightly details are validated and retained, and one fresh private notice i
   await sendMaintenanceNotice(db, api, config, invalidDetail, now + 31);
   assert.equal(sends.length, 2);
   const [first, second] = await fleet.list(now + 31);
-  assert.deepEqual(first.alerts[0].report, { ...report, pool: [report.pool[0], {}] });
+  assert.deepEqual(first.alerts[0].report, expectedReport);
   assert.equal(second.alerts[0].report, undefined);
+  const reordered = fleetStore(db, [remote, home], 42);
+  const sameReport = await reordered.receive(message(home, { alerts: [{ ...event, report }] }, now + 62, 44), now + 62);
+  assert.equal(sameReport.pairing.routerId, home.routerId);
+  await sendMaintenanceNotice(db, api, config, sameReport, now + 62);
+  assert.equal(sends.length, 2);
+  const later = now + 900;
+  const next = await reordered.receive(message(home, { alerts: [{ ...event, at: later }] }, later, 45), later);
+  await sendMaintenanceNotice(db, api, config, next, later);
+  assert.equal(sends.length, 3);
+  assert.equal((await db.all("SELECT * FROM fleet_maintenance_notice")).length, 1);
 });
 
 test("apply requires one exact operator and router confirmation and retains the verified outcome", async t => {
