@@ -28,6 +28,8 @@ function message(pair, overrides = {}, delivered = now, sequence = 42) {
 function fixture(t, withApply = false) {
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
+  let databaseTime = now;
+  sqlite.function("unixepoch", () => databaseTime);
   sqlite.exec(`CREATE TABLE fleet_snapshot (slot INTEGER PRIMARY KEY,
     router_id TEXT NOT NULL, agent_id INTEGER NOT NULL, observed_at INTEGER NOT NULL,
     received_at INTEGER NOT NULL, message_id INTEGER NOT NULL, body TEXT NOT NULL)`);
@@ -49,11 +51,11 @@ function fixture(t, withApply = false) {
       return params ? statement.all(params) : statement.all();
     }
   };
-  return { db, fleet: fleetStore(db, [home, remote], 42) };
+  return { db, fleet: fleetStore(db, [home, remote], 42), setDatabaseTime: at => { databaseTime = at; } };
 }
 
 test("nightly details are validated and retained, and one fresh private notice is claimed per router", async t => {
-  const { db, fleet } = fixture(t);
+  const { db, fleet, setDatabaseTime } = fixture(t);
   const config = {
     notifyMaintenance: true, operatorUserId: 42, operatorBotId: 102,
     operatorUsername: "@fixture_bot", appUrl: "https://app123.tgcloud.ai/"
@@ -102,9 +104,52 @@ test("nightly details are validated and retained, and one fresh private notice i
   await sendMaintenanceNotice(db, api, config, sameReport, now + 62);
   assert.equal(sends.length, 2);
   const later = now + 900;
+  setDatabaseTime(later);
   const next = await reordered.receive(message(home, { alerts: [{ ...event, at: later }] }, later, 45), later);
   await sendMaintenanceNotice(db, api, config, next, later);
   assert.equal(sends.length, 3);
+  assert.equal((await db.all("SELECT * FROM fleet_maintenance_notice")).length, 1);
+});
+
+test("database expiry prevents a delayed notice from recreating a pruned claim", async t => {
+  const { db, fleet, setDatabaseTime } = fixture(t);
+  const config = {
+    notifyMaintenance: true, operatorUserId: 42, operatorBotId: 102,
+    operatorUsername: "@fixture_bot", appUrl: "https://app123.tgcloud.ai/"
+  };
+  const sends = [];
+  const api = {
+    getMe: () => ({ id: 102, username: "fixture_bot", is_bot: true }),
+    async sendMessage(payload) { sends.push(payload.text); }
+  };
+  const event = { at: now, kind: "maintenance", state: "completed" };
+  const accepted = await fleet.receive(message(home, { alerts: [event] }), now);
+  await sendMaintenanceNotice(db, api, config, accepted, now);
+  const delayedAt = now + 899;
+  setDatabaseTime(delayedAt);
+  const started = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const delayedDb = {
+    async run(sql, params) {
+      if (sql.includes("INSERT INTO fleet_maintenance_notice")) {
+        started.resolve();
+        await resume.promise;
+      }
+      return db.run(sql, params);
+    }
+  };
+  const delayed = sendMaintenanceNotice(delayedDb, api, config, accepted, delayedAt);
+  await started.promise;
+  const freshAt = now + 901;
+  setDatabaseTime(freshAt);
+  try {
+    const newReport = await fleet.receive(message(remote, { alerts: [{ ...event, at: freshAt }] }, freshAt), freshAt);
+    await sendMaintenanceNotice(db, api, config, newReport, freshAt);
+  } finally {
+    resume.resolve();
+    await delayed;
+  }
+  assert.deepEqual(sends, ["Дом · Ночное обслуживание завершено", "Дача · Ночное обслуживание завершено"]);
   assert.equal((await db.all("SELECT * FROM fleet_maintenance_notice")).length, 1);
 });
 

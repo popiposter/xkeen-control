@@ -12,13 +12,15 @@ export async function sendMaintenanceNotice(db, api, config, accepted, now) {
       ? alert : latest, null);
   if (!event) return;
 
-  await db.run("DELETE FROM fleet_maintenance_notice WHERE event_at < :cutoff", { ":cutoff": now - noticeAge });
+  // Use database time for both operations. A delayed handler may have passed
+  // the JS age check before another delivery pruned its expired claim.
+  await db.run("DELETE FROM fleet_maintenance_notice WHERE event_at < unixepoch() - :age", { ":age": noticeAge });
   const { rowsAffected } = await db.run(
     `INSERT INTO fleet_maintenance_notice (pairing, event_at)
-     VALUES (:pairing, :at)
+     SELECT :pairing, :at WHERE :at >= unixepoch() - :age
      ON CONFLICT(pairing) DO UPDATE SET event_at = excluded.event_at
      WHERE fleet_maintenance_notice.event_at < excluded.event_at`,
-    { ":pairing": `${config.operatorUserId}/${pairing.routerId}/${pairing.agentBotId}`, ":at": event.at }
+    { ":pairing": `${config.operatorUserId}/${pairing.routerId}/${pairing.agentBotId}`, ":at": event.at, ":age": noticeAge }
   );
   if (rowsAffected !== 1) return;
 
