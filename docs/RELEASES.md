@@ -2,6 +2,34 @@
 
 ## Current release
 
+Signed stable [v0.4.37](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.37)
+was published on 2026-12-03 Moscow time from source
+`b5fc5da0c8b29b0bb5745a1df0b55945a356b462`, tree
+`131d52e551e5d66932701331d5b57aedca493ca2`, source epoch `1796287279`.
+[PR #278](https://github.com/popiposter/xkeen-control/pull/278) passed
+independent review and exact local FULL at
+`eef3375c4933ebe9b504b72c0be49f8e14e993da`, whose tree matches the release
+source. All 55 Telegram fixtures and 129 Chromium tests passed.
+
+Protected [run #47068823510](https://github.com/popiposter/xkeen-control/actions/runs/47068823510)
+passed hosted qualification and signed publication. Ten fresh public
+downloads matched both pinned-key signatures, both signed asset inventories
+and all nine checksums. The published MIPS soft-float binary reported the
+exact stable version and source under emulation.
+
+| Binary | Bytes | SHA256 |
+| --- | ---: | --- |
+| linux/arm64 | 16,842,912 | `f52497ccbec783e8f52987a7806f5532dff725f55f3005757e70f68fb6b3baec` |
+| linux/mipsle soft-float | 19,464,383 | `361de39e3e8f30b4fefecf641220dd82720096ed233c4ad09844baed1cd604f6` |
+
+The Mini App expands nightly reports and tracks unread entries individually.
+The pilot bot can send one opt-in private notice per fresh report with a
+button that opens the matching entry. Cloud rollout, signed router
+installation and live delivery are tracked in
+[#255](https://github.com/popiposter/xkeen-control/issues/255).
+
+## Historical stable 0.4.36
+
 Signed stable [v0.4.36](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.36)
 was published on 2026-12-03 Moscow time from source
 `86bc6a0fc7bcf5d3cbf9ffb9fc2f174181f1fdba`, tree
@@ -31,8 +59,9 @@ The serverless handlers and five verified browser assets are deployed. The
 additive migration changed only the editor table. The authenticated Mini App
 showed both installed senders online with subscription refresh available. The
 editor supports add and edit with a bound router key, preview and separate
-confirmation. Installation, opt-in and a live subscription write remain
-open in [#255](https://github.com/popiposter/xkeen-control/issues/255).
+confirmation. KN1811 reached verified installation, opted in and returned
+one authenticated preview. Live subscription writes remain open in
+[#255](https://github.com/popiposter/xkeen-control/issues/255#issuecomment-7360923343).
 
 ## Historical stable 0.4.35
 

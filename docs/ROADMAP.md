@@ -4,20 +4,21 @@ This is the current sequencing/status authority. Issues contain detailed task co
 
 ## Current state (2026-12-03)
 
-Signed stable [v0.4.36](RELEASES.md) is published from independently reviewed
-source `86bc6a0fc7bcf5d3cbf9ffb9fc2f174181f1fdba`. The Mini App and
-Serverless now support direct subscription add and edit with an independently
-enrolled router key, preview and separate confirmation. The editor works in
-synthetic browser and router fixtures. Installation, opt-in and live editing
-remain open in [#255](https://github.com/popiposter/xkeen-control/issues/255).
-The last verified installations are v0.4.35 on KN1811 and v0.4.34 on KN1810.
+Signed stable [v0.4.37](RELEASES.md) is published from independently reviewed
+source `b5fc5da0c8b29b0bb5745a1df0b55945a356b462`. It adds detailed Mini App
+nightly reports and opt-in private notices from the pilot bot. Cloud rollout,
+signed router installation and live delivery remain open in
+[#255](https://github.com/popiposter/xkeen-control/issues/255).
+The last verified installations are v0.4.36 on KN1811 and v0.4.34 on KN1810.
+KN1811 opted in to direct subscription editing and returned one authenticated
+preview. A live subscription write remains open.
 Both opted in to subscription refresh and send monitoring snapshots to the
 private Mini App. One bounded measurement and real pool preview passed on
 KN1811. Pool application awaits separate authorization.
 One confirmed run on KN1811
 checked three subscriptions. All three were unchanged, with zero errors.
 Xray and the node registry were preserved. The shared notification feed is
-enabled, and receipt of a live event remains open. See
+enabled, and the operator saw nightly summaries from live data. See
 [#255](https://github.com/popiposter/xkeen-control/issues/255).
 One bounded Mini App measurement on KN1810 tested 18 speed candidates and
 returned 17 successful results (45 MiB). The v0.4.32 ranking adds names and
@@ -242,8 +243,8 @@ No new native admission protocol, panel restart supervisor, component updater or
 has shipped a Serverless operator bot and Mini App in v0.4.29. The private
 bot-to-bot round trip passed on separate test bots. Two-router read-only
 observation and one bounded Mini App measurement passed. The named ranking
-ships in v0.4.32. The v0.4.33 notification feed is enabled on both routers,
-with real event delivery pending. The v0.4.34 subscription refresh reports each
+ships in v0.4.32. The v0.4.33 notification feed is enabled on both routers.
+The v0.4.34 subscription refresh reports each
 confirmed run's outcome. It saves registry changes when Xray configuration
 stays equivalent and directs changes to Xray to the local panel. Both router
 installations and opt-in are verified. The authorized live trial passed on
@@ -252,8 +253,11 @@ changes for one selected router. KN1811's real preview is verified. Applying
 that preview awaits explicit authorization. The v0.4.36 in-app editor uses
 encrypted drafts, router-owned preview and confirmed native transactions.
 The coherent-current recovery path verifies interrupted saves without
-claiming a historical outcome. On-device editor qualification requires
-separate management access and operator authorization. See the
+claiming a historical outcome. KN1811 returned a real editor preview. The
+v0.4.37 reports and operator-chat delivery passed source qualification.
+The live cutover starts with a compatible cloud deployment and an authorized
+installation, then one verified private notice and its linked report.
+Existing nightly delivery stays active through verification. See the
 [architecture plan](../plan/architecture-telegram-fleet-v1.md).
 
 ## How to use plans
