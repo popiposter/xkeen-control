@@ -2,6 +2,33 @@
 
 ## Current release
 
+Signed stable [v0.4.38](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.38)
+was published on 2026-12-18 from commit
+`35425550cd9cea9738189533fe0c8d0bc2ba6891`, tree
+`215d72081b026ae30006f71ebee20038ab4682a0`, source epoch `1797597895`.
+[PR #281](https://github.com/popiposter/xkeen-control/pull/281) added
+XKeen 2.2 authorization, policy readback and fresh setup changes.
+[PR #282](https://github.com/popiposter/xkeen-control/pull/282) recorded
+the qualification scope. Local FULL on the exact release commit passed,
+including 130 Chromium tests and both platform builds.
+
+Protected [run #50299477349](https://github.com/popiposter/xkeen-control/actions/runs/50299477349)
+passed build and publication. Independent downloads of all ten public files
+passed pinned-key signature checks for both manifests, both artifact inventories,
+source, epoch and compatibility checks, and all nine SHA256SUMS entries.
+The MIPS binary reported the expected stable version and source under emulation.
+
+| Binary | Bytes | SHA256 |
+| --- | ---: | --- |
+| linux/arm64 | 16,908,448 | `78aca1b630cf201e34054b295bf521309241fa3b16e40bd711ef3ac9bf3e3438` |
+| linux/mipsle soft-float | 19,464,383 | `e8efc90e3fbcdb599e57654a382e0d1562bdc959ac707d44b1e023a23880914c` |
+
+[Hardware qualification](https://github.com/popiposter/xkeen-control/issues/283)
+is paused before installation. No firmware or router software was upgraded
+during release verification.
+
+## Historical stable 0.4.37
+
 Signed stable [v0.4.37](https://github.com/popiposter/xkeen-control/releases/tag/v0.4.37)
 was published on 2026-12-03 Moscow time from source
 `b5fc5da0c8b29b0bb5745a1df0b55945a356b462`, tree
