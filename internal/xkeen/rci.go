@@ -16,9 +16,16 @@ import (
 // RCIStatus is the entire public projection. Neither firmware responses nor
 // native settings (including policy names) belong in a job receipt or API.
 type RCIStatus struct {
-	Access string `json:"access"`
-	Policy string `json:"policy,omitempty"`
-	Full   string `json:"full,omitempty"`
+	selectiveMark uint32
+	Access        string `json:"access"`
+	Policy        string `json:"policy,omitempty"`
+	Full          string `json:"full,omitempty"`
+}
+
+// Fresh setup owns exactly one selective mark. Existing installations may
+// legitimately have a second, forced policy.
+func (s RCIStatus) MatchesFreshPolicy(mark uint32) bool {
+	return s.Access == "ready" && s.Policy == "present" && s.Full == "missing" && mark != 0 && s.selectiveMark == mark
 }
 
 func (m *Jobs) supportsRCI() bool {
@@ -133,7 +140,7 @@ func inspectRCI(ctx context.Context, d Discovery, transport http.RoundTripper) R
 	if code != 200 {
 		return RCIStatus{Access: "unavailable"}
 	}
-	result.Policy, result.Full = policyPresence(b, normal, full)
+	result.Policy, result.Full, result.selectiveMark = policyPresence(b, normal, full)
 	if result.Policy == "unknown" && result.Full == "unknown" {
 		return unknown
 	}
@@ -142,7 +149,7 @@ func inspectRCI(ctx context.Context, d Discovery, transport http.RoundTripper) R
 
 var validRCIToken = regexp.MustCompile(`^[a-zA-Z0-9._~+/=-]*$`)
 
-func policyPresence(b []byte, normal, full string) (string, string) {
+func policyPresence(b []byte, normal, full string) (string, string, uint32) {
 	type policy struct {
 		Description *string
 		Mark        json.RawMessage
@@ -151,10 +158,10 @@ func policyPresence(b []byte, normal, full string) (string, string) {
 	if json.Unmarshal(b, &policies) != nil || policies == nil {
 		var object map[string]policy
 		if json.Unmarshal(b, &object) != nil || object == nil {
-			return "unknown", "unknown"
+			return "unknown", "unknown", 0
 		}
 		if _, ok := object["status"]; ok {
-			return "unknown", "unknown"
+			return "unknown", "unknown", 0
 		}
 		for _, p := range object {
 			policies = append(policies, p)
@@ -179,25 +186,31 @@ func policyPresence(b []byte, normal, full string) (string, string) {
 	if normal == full {
 		normal, full = "xkeen", "xkeen_full"
 	}
-	presence := func(expected string) string {
-		found := false
+	presence := func(expected string) (string, uint32) {
+		var mark uint64
 		for _, p := range policies {
 			if p.Description == nil {
-				return "unknown"
+				return "unknown", 0
 			}
 			if normalize(*p.Description) == expected {
-				if found || !policyMark.Match(p.Mark) || strings.Trim(string(p.Mark), "\"0") == "" {
-					return "unknown"
+				if mark != 0 || !policyMark.Match(p.Mark) {
+					return "unknown", 0
 				}
-				found = true
+				var err error
+				mark, err = strconv.ParseUint(strings.Trim(string(p.Mark), `"`), 16, 32)
+				if err != nil || mark == 0 {
+					return "unknown", 0
+				}
 			}
 		}
-		if found {
-			return "present"
+		if mark != 0 {
+			return "present", uint32(mark)
 		}
-		return "missing"
+		return "missing", 0
 	}
-	return presence(normal), presence(full)
+	selective, mark := presence(normal)
+	forced, _ := presence(full)
+	return selective, forced, mark
 }
 
 var policyMark = regexp.MustCompile(`^(?:"[0-9A-Fa-f]{1,8}"|[0-9]{1,8})$`)

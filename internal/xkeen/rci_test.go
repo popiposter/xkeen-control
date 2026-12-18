@@ -81,7 +81,7 @@ func TestRCIPolicies(t *testing.T) {
 		{`[]`, "missing"}, {`{"status":"error"}`, "unknown"}, {`[{"description":"XKEEN"}]`, "unknown"},
 		{`null`, "unknown"}, {`[{"description":"xkeen","mark":"1"},{"description":"xkeen","mark":"2"}]`, "unknown"},
 	} {
-		normal, _ := policyPresence([]byte(c.body), "same", "SAME")
+		normal, _, _ := policyPresence([]byte(c.body), "same", "SAME")
 		if normal != c.want {
 			t.Fatal(c, normal)
 		}
@@ -94,6 +94,27 @@ func TestSecretAcrossTerminalChunks(t *testing.T) {
 		got := string(f.clean([]byte(line[:i]))) + string(f.clean([]byte(line[i:])))
 		if got != "prompt> \"rci_token\nnext> " {
 			t.Fatal("unsafe or lost prompt", i)
+		}
+	}
+}
+
+func TestFreshPolicyRequiresExactScope(t *testing.T) {
+	for _, full := range []string{"missing", "unknown", "present"} {
+		s := RCIStatus{Access: "ready"}
+		body := `[{"description":"XKeen","mark":"ffffad00"}`
+		if full == "present" {
+			body += `,{"description":"XKEEN_full","mark":"fff01"}`
+		}
+		if full == "unknown" {
+			body += `,{"description":"xkeen_full"}`
+		}
+		s.Policy, s.Full, s.selectiveMark = policyPresence([]byte(body+"]"), "", "")
+		if s.Full != full || s.MatchesFreshPolicy(0xffffad00) != (full == "missing") || s.MatchesFreshPolicy(123) {
+			t.Fatal(full)
+		}
+		b, _ := json.Marshal(s)
+		if strings.Contains(string(b), "mark") || strings.Contains(string(b), "Mark") {
+			t.Fatal("mark exposed")
 		}
 	}
 }

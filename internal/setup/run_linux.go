@@ -154,7 +154,7 @@ func Run(ctx context.Context, in *os.File, out io.Writer) error {
 	default:
 		return ErrState
 	}
-	if status := bootstrap.RCI(ctx); status.Access != "ready" || status.Policy != "present" {
+	if !bootstrap.RCI(ctx).MatchesFreshPolicy(r.PolicyMark) {
 		return ErrState
 	}
 	if e = firmware.VerifyPolicy(ctx, plan, false); e != nil {
@@ -243,7 +243,7 @@ func Run(ctx context.Context, in *os.File, out io.Writer) error {
 	}
 	policyCheck := func(ctx context.Context) error {
 		mark, e := firmware.PolicyMark(ctx, plan)
-		if e != nil || mark != r.PolicyMark {
+		if e != nil || mark != r.PolicyMark || !jobs.RCI(ctx).MatchesFreshPolicy(mark) {
 			return ErrState
 		}
 		return nil

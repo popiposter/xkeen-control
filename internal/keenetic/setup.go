@@ -455,7 +455,7 @@ func (a *Adapter) Plan(s Snapshot) (Plan, error) {
 		}
 	}
 	for _, p := range s.Policies {
-		if strings.EqualFold(p.Description, "xkeen") {
+		if strings.EqualFold(p.Description, "xkeen") || strings.EqualFold(p.Description, "xkeen_full") {
 			return Plan{}, ErrCapability
 		}
 	}

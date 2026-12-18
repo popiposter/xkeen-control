@@ -336,3 +336,14 @@ func TestFresh522Release(t *testing.T) {
 		}
 	}
 }
+
+func TestFreshPlanRejectsExistingNativePolicies(t *testing.T) {
+	a, s := fixture(t)
+	for _, name := range []string{"XKeeN", "XKeen_Full", "xkeen_full", "independent"} {
+		s.Policies["Policy7"] = Policy{ID: "Policy7", Description: name}
+		_, e := a.Plan(s)
+		if (e == nil) != (name == "independent") {
+			t.Fatal(name, e)
+		}
+	}
+}
