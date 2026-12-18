@@ -214,6 +214,9 @@ func (a *Adapter) VerifyPolicy(ctx context.Context, p Plan, assigned bool) error
 	}
 	count := 0
 	for _, r := range rs {
+		if strings.EqualFold(strings.Trim(r.description, `"`), "xkeen_full") {
+			return ErrUnknown
+		}
 		if !strings.EqualFold(strings.Trim(r.description, `"`), "xkeen") {
 			continue
 		}

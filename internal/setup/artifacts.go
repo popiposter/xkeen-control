@@ -19,9 +19,9 @@ import (
 	"github.com/popiposter/xkeen-control/internal/netguard"
 )
 
-const nativeURL = "https://github.com/jameszeroX/XKeen/releases/download/2.1/xkeen.tar.gz"
-const nativeSize = 129691
-const nativeHash = "4b9350b11fab7fd3e4973db609db0fb780994f4b5ab0096f0549bc52acac8c73"
+const nativeURL = "https://github.com/jameszeroX/XKeen/releases/download/2.2/xkeen.tar.gz"
+const nativeSize = 161749
+const nativeHash = "d449f4837ea46027bf64060603bd97e6f00f6ba7f0266fdf3371f0cf12089843"
 const dnsURL = "https://github.com/IrineSistiana/mosdns/releases/download/v5.3.4/mosdns-linux-arm64.zip"
 const dnsSize = 6591859
 const dnsHash = "82d80a1a21606fca0bc6b65ac6f90d30cff6bb4a19a6ab6a246cf247dbb78bc0"

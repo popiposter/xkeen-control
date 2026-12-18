@@ -318,3 +318,32 @@ func TestSchemaTwoPolicyInverseNeverRemovesDNS(t *testing.T) {
 		}
 	}
 }
+
+func TestFresh522Release(t *testing.T) {
+	for _, v := range []string{"5.02.C.2.0-0", "5.02.A.2.0-0", "5.02.C.1.0-0", "5.02.C.2.0-0 extra"} {
+		a, _ := fixture(t)
+		run := a.run
+		a.run = func(ctx context.Context, c command, arg string) ([]byte, error) {
+			b, e := run(ctx, c, arg)
+			if c == version {
+				return []byte(strings.Replace(string(b), "5.01.C.6.0-1", v, 1)), e
+			}
+			return b, e
+		}
+		_, e := a.Discover(context.Background())
+		if (e == nil) != (v == "5.02.C.2.0-0") {
+			t.Fatal(v, e)
+		}
+	}
+}
+
+func TestFreshPlanRejectsExistingNativePolicies(t *testing.T) {
+	a, s := fixture(t)
+	for _, name := range []string{"XKeeN", "XKeen_Full", "xkeen_full", "independent"} {
+		s.Policies["Policy7"] = Policy{ID: "Policy7", Description: name}
+		_, e := a.Plan(s)
+		if (e == nil) != (name == "independent") {
+			t.Fatal(name, e)
+		}
+	}
+}

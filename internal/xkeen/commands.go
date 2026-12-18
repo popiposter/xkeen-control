@@ -60,6 +60,7 @@ func CommandCatalog() []CommandSpec {
 		{Action: "excluded-ports-add", Label: "Add excluded ports", flag: "-ape", Parameter: "ports"},
 		{Action: "excluded-ports-remove", Label: "Remove excluded ports", flag: "-dpe", Parameter: "ports"},
 		{Action: "listen-ports", Label: "Show listening ports", flag: "-tp"},
+		{Action: "rci-recover", Label: "Restore KeeneticOS access", limit: 45 * time.Second},
 		{Action: "help", Label: "Native XKeen help", flag: "-h"},
 	}
 }
@@ -117,6 +118,10 @@ func commandArguments(r CommandRequest) (CommandSpec, []string, error) {
 			}
 		}
 		switch s.Action {
+		case "rci-recover":
+			// No arguments: 2.2 performs its interactive RCI check then shows help.
+			// Explicit -h and -status skip the check.
+			args = nil
 		case "pbr-status", "killswitch-status", "speed-balancer-status":
 			args = append(args, "status")
 		case "speed-balancer-on":

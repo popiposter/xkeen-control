@@ -388,6 +388,8 @@ func scopedHash(lines []configLine, home, wan, omit string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+var main522 = regexp.MustCompile(`^5[.]02[.]C[.]2[.][0-9]+-[0-9]+$`)
+
 func (a *Adapter) Discover(ctx context.Context) (Snapshot, error) {
 	v, e := a.run(ctx, version, "")
 	if e != nil {
@@ -397,7 +399,7 @@ func (a *Adapter) Discover(ctx context.Context) (Snapshot, error) {
 	if e != nil {
 		return Snapshot{}, e
 	}
-	// First implementation deliberately declares one observed readback family.
+	// Limit fresh setup to the original build and the 5.2.2 main release.
 	fields := map[string]string{}
 	for _, line := range strings.Split(text, "\n") {
 		m := treeLeaf.FindStringSubmatch(line)
@@ -408,7 +410,7 @@ func (a *Adapter) Discover(ctx context.Context) (Snapshot, error) {
 			fields[m[2]] = m[3]
 		}
 	}
-	if fields["model"] != "Ultra (KN-1811)" || fields["release"] != "5.01.C.6.0-1" || fields["arch"] != "aarch64" {
+	if fields["model"] != "Ultra (KN-1811)" || (fields["release"] != "5.01.C.6.0-1" && !main522.MatchString(fields["release"])) || fields["arch"] != "aarch64" {
 		return Snapshot{}, ErrCapability
 	}
 	b, e := a.run(ctx, running, "")
@@ -453,7 +455,7 @@ func (a *Adapter) Plan(s Snapshot) (Plan, error) {
 		}
 	}
 	for _, p := range s.Policies {
-		if strings.EqualFold(p.Description, "xkeen") {
+		if strings.EqualFold(p.Description, "xkeen") || strings.EqualFold(p.Description, "xkeen_full") {
 			return Plan{}, ErrCapability
 		}
 	}

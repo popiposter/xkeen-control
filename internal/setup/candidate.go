@@ -31,6 +31,11 @@ func Candidate(native map[string][]byte, registry nodes.Registry) (map[string][]
 	for name, b := range native {
 		files[name] = append([]byte(nil), b...)
 	}
+	// Stock 2.2 ships an empty JSONC object. Seed only this empty fresh
+	// template, never a missing, malformed or operator-defined document.
+	if obj, err := configjson.DecodeObject(files["05_routing.json"]); err == nil && obj != nil && len(obj) == 0 {
+		files["05_routing.json"] = []byte(`{"routing":{"rules":[]}}`)
+	}
 	attached, err := xkeen.BuildAttachment(files)
 	if err != nil {
 		return nil, nil, ErrState

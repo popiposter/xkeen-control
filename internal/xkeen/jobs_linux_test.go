@@ -228,3 +228,48 @@ func TestNativeCompletionCallbackKeepsCommandResultAndLease(t *testing.T) {
 		})
 	}
 }
+
+func TestRCIRecoveryPrivatePTY(t *testing.T) {
+	for _, after := range []string{"ready", "required", "unknown"} {
+		m := testNativeJobs(t, `case "$1" in
+-h) exit 9;;
+esac
+[ "$#" = 0 ] && [ -t 0 ] && [ -t 1 ] || exit 9
+echo synthetic
+echo synthetic >&2
+`)
+		m.RequireInstalledCommands()
+		if _, e := m.Start("owner", CommandRequest{Action: "rci-recover"}); e == nil {
+			t.Fatal("unavailable recovery accepted")
+		}
+		dir := filepath.Join(filepath.Dir(m.Binary), ".xkeen/01_info")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "01_info_common.sh"), []byte("auto_setup_rci_token()\n_rci_probe_needed=1"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		m.rciProbe = func(context.Context) RCIStatus {
+			calls++
+			if calls == 1 {
+				return RCIStatus{Access: "required"}
+			}
+			return RCIStatus{Access: after}
+		}
+		if _, e := m.Start("owner", CommandRequest{Action: "rci-recover", Parameter: "x"}); e == nil {
+			t.Fatal("argument accepted")
+		}
+		v, e := m.Start("owner", CommandRequest{Action: "rci-recover"})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if v.Interactive || m.Input("owner", v.ID, "x") == nil {
+			t.Fatal("recovery input allowed")
+		}
+		got := waitNativeJob(t, m, v.ID)
+		if got.Output != "" || got.Cursor != 0 || calls != 2 || (got.State == "completed") != (after == "ready") {
+			t.Fatal("bad recovery readback", got.State, calls)
+		}
+	}
+}

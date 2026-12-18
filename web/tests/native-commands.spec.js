@@ -177,3 +177,20 @@ test('inspects an interrupted command without replaying it before enabling new a
   await expect(page.getByRole('button', { name: 'Check status', exact: true })).toBeEnabled()
   expect(model.starts).toHaveLength(1)
 })
+
+test('RCI recovery requires confirmation and checks policy coverage without a console', async ({ page }) => {
+  const model = await mountNativeCommands(page, { output: '' })
+  await page.route('**/api/v1/xkeen/commands', (route) => route.fulfill({ json: [{ action: 'rci-recover', label: 'Restore KeeneticOS access' }] }))
+  await page.route('**/api/v1/xkeen/rci', (route) => route.fulfill({ json: model.job?.state === 'completed' ? { access: 'ready', policy: 'missing', full: 'present' } : { access: 'required' } }))
+  await page.getByRole('button', { name: 'Overview', exact: true }).click()
+  await openSection(page, 'Components / Updates')
+  await page.getByRole('button', { name: 'Restore KeeneticOS access' }).click()
+  expect(model.starts).toHaveLength(0)
+  await page.getByRole('button', { name: 'Confirm recovery' }).click()
+  await expect.poll(() => model.starts.length).toBe(1)
+  model.job.state = 'completed'
+  await expect(page.getByText(/intercept traffic from all clients/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Console output' })).toHaveCount(0)
+  expect(model.starts).toEqual([{ action: 'rci-recover' }])
+  expect(model.inputs).toEqual([])
+})

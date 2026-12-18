@@ -16,7 +16,7 @@ func (m *Jobs) InstalledCatalog() []CommandSpec {
 	available := make([]CommandSpec, 0, len(all))
 	flags := m.installedFlags()
 	for _, spec := range all {
-		if flags[spec.flag] {
+		if flags[spec.flag] || (spec.Action == "rci-recover" && flags["-h"] && m.supportsRCI()) {
 			available = append(available, spec)
 		}
 	}

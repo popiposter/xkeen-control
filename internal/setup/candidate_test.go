@@ -130,6 +130,16 @@ func TestOfficialTypicalTemplatePinsAndCompactCandidate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The other five upstream files retain their 2.1 hashes.
+	empty, err := os.ReadFile("testdata/routing-2.2.json")
+	if err != nil || sum(empty) != "fef199ae33b54ebb280a0761325b93fe99b7619f8c31cc008c67ca8a8014dc87" {
+		t.Fatal("2.2 template drift")
+	}
+	native["05_routing.json"] = empty
+	next, _, err := Candidate(native, registry)
+	if err != nil || !bytes.Equal(files["05_routing.json"], next["05_routing.json"]) {
+		t.Fatal("2.2 routing", err)
+	}
 	if string(files["02_dns.json"]) != "{}\n" {
 		t.Fatal("nonempty DNS")
 	}

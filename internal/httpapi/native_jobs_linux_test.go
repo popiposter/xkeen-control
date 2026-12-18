@@ -40,7 +40,28 @@ func TestNativeJobsRequireSessionCSRFAndPrivateOwner(t *testing.T) {
 		decodeResponse(t, response, &result)
 		return result.CSRFToken
 	}
+	probe, err := client.Get(server.URL + "/api/v1/xkeen/rci")
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Body.Close()
+	if probe.StatusCode != http.StatusUnauthorized {
+		t.Fatal("anonymous RCI probe", probe.StatusCode)
+	}
 	csrf := login(client)
+	response = postJSON(t, client, server.URL+"/api/v1/xkeen/jobs/start", xkeen.CommandRequest{Action: "rci-recover"}, "")
+	response.Body.Close()
+	if response.StatusCode != http.StatusForbidden {
+		t.Fatal("recovery bypassed CSRF")
+	}
+	probe, err = client.Get(server.URL + "/api/v1/xkeen/rci?url=example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Body.Close()
+	if probe.StatusCode != http.StatusBadRequest {
+		t.Fatal("probe accepted parameters")
+	}
 	response = postJSON(t, client, server.URL+"/api/v1/xkeen/jobs/resolve", map[string]any{"id": "c", "inspected": true}, "")
 	if response.StatusCode != http.StatusForbidden {
 		t.Fatal("inspection bypassed CSRF", response.StatusCode)

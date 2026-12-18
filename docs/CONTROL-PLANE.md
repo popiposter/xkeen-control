@@ -2,6 +2,12 @@
 
 Current entry points: `cmd/xkeen-control/main.go`, `internal/httpapi`, embedded React UI. Native behavior is governed by [NATIVE-XKEEN.md](NATIVE-XKEEN.md); security by [SECURITY.md](../SECURITY.md).
 
+## Local RCI readback (#280)
+
+Authenticated GET `/api/v1/xkeen/rci` takes no parameters. It reports access and selective/full policy presence only. Two fixed loopback requests read version and policy marks using the existing XKeen credential in memory. The transport bypasses environment proxies, does not follow redirects and discards response bodies after bounded parsing. No independent panel token is provisioned.
+
+The local CSRF-protected job `rci-recover` runs the supported 2.2 dispatcher without arguments in a private PTY. Explicit help and status skip authorization. Recovery accepts no input, discards all output and requires fresh RCI readback. Ordinary interactive jobs preflight access. A line filter also suppresses the native manual credential fallback across terminal read boundaries. Telegram cannot request recovery.
+
 ## Supported surfaces
 
 - Safe Overview/node/service projections, authenticated node/subscription workflows and bounded diagnostics.
