@@ -24,9 +24,13 @@ func (s *Server) handleNativeJobs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "native commands unavailable")
 		return
 	}
-	if r.URL.Path == "/api/v1/xkeen/commands" {
+	if r.URL.Path == "/api/v1/xkeen/commands" || r.URL.Path == "/api/v1/xkeen/rci" {
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w, http.MethodGet)
+			return
+		}
+		if r.URL.Path == "/api/v1/xkeen/rci" {
+			writeJSON(w, http.StatusOK, s.nativeJobs.RCI(r.Context()))
 			return
 		}
 		writeJSON(w, http.StatusOK, s.nativeJobs.InstalledCatalog())

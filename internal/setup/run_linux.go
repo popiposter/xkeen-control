@@ -129,7 +129,7 @@ func Run(ctx context.Context, in *os.File, out io.Writer) error {
 	if e = writeReceipt(ReceiptPath, r); e != nil {
 		return e
 	}
-	fmt.Fprintln(out, "Устанавливаем проверенные XKeen 2.1 и Xray.")
+	fmt.Fprintln(out, "Устанавливаем проверенные XKeen 2.2 и Xray.")
 	if e = installTools(ctx); e != nil {
 		return e
 	}
@@ -140,6 +140,23 @@ func Run(ctx context.Context, in *os.File, out io.Writer) error {
 		return e
 	}
 	payload = nil
+	// Stock -i auto has no TTY. Run the stock no-argument authorization
+	// check first only when required. Never capture the generated credential.
+	bootstrap := xkeen.NewJobs("", nil)
+	switch bootstrap.RCI(ctx).Access {
+	case "required":
+		fmt.Fprintln(out, "XKeen создаёт токен доступа к KeeneticOS.")
+		job, err := bootstrap.Start("initial-setup", xkeen.CommandRequest{Action: "rci-recover"})
+		if err != nil || waitJob(ctx, bootstrap, job.ID, false) != nil {
+			return ErrState
+		}
+	case "ready":
+	default:
+		return ErrState
+	}
+	if status := bootstrap.RCI(ctx); status.Access != "ready" || status.Policy != "present" {
+		return ErrState
+	}
 	if e = firmware.VerifyPolicy(ctx, plan, false); e != nil {
 		return e
 	}
@@ -147,7 +164,7 @@ func Run(ctx context.Context, in *os.File, out io.Writer) error {
 		return ErrState
 	}
 	facts := (xkeen.Discovery{}).Inspect(ctx)
-	if facts.Installation != xkeen.CapabilityAvailable || facts.Version != "2.1" || facts.Core != "xray" || facts.XrayRunning || nativeAutostart() != "off" {
+	if facts.Installation != xkeen.CapabilityAvailable || facts.Version != "2.2" || facts.Core != "xray" || facts.XrayRunning || nativeAutostart() != "off" {
 		return ErrState
 	}
 	// Stock DSCP bypasses the dedicated policy mark. Disable it using its
@@ -340,7 +357,7 @@ func Run(ctx context.Context, in *os.File, out io.Writer) error {
 			enabled++
 		}
 	}
-	fmt.Fprintf(out, "Готово. Панель: http://%s:8787/; XKeen 2.1; Xray %s; активных узлов: %d.\n", plan.Address, xrayVersion, enabled)
+	fmt.Fprintf(out, "Готово. Панель: http://%s:8787/; XKeen 2.2; Xray %s; активных узлов: %d.\n", plan.Address, xrayVersion, enabled)
 	fmt.Fprintln(out, "Настройки сохранены. Независимая проверка с LAN-клиента и IPv6 остаётся отдельной проверкой. Плановые native-обновления выключены.")
 	return nil
 }

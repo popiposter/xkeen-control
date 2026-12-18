@@ -61,6 +61,7 @@ type Jobs struct {
 	startTerminal   func(*exec.Cmd, bool) (*os.File, error)
 	checkInstalled  bool
 	inspectRecovery func(context.Context) error
+	rciProbe        func(context.Context) RCIStatus
 	// Runs with the same panel lease after native exit/readback. It may sync own
 	// derived data, but must never replay a native command or change its exit state.
 	AfterCommand func(context.Context, string)
@@ -173,7 +174,11 @@ func (m *Jobs) startWithPolicy(owner string, r CommandRequest, editor *ConfigEdi
 	if err != nil {
 		return JobView{}, err
 	}
-	if m.checkInstalled && !m.supportsFlag(spec.flag) {
+	if spec.Action == "rci-recover" {
+		if !m.supportsRCI() || (m.checkInstalled && !m.supportsFlag("-h")) {
+			return JobView{}, ErrCommand
+		}
+	} else if m.checkInstalled && !m.supportsFlag(spec.flag) {
 		return JobView{}, ErrCommand
 	}
 	m.mu.Lock()
@@ -184,6 +189,14 @@ func (m *Jobs) startWithPolicy(owner string, r CommandRequest, editor *ConfigEdi
 	release, err := m.Lease.TryAcquire()
 	if err != nil {
 		return JobView{}, err
+	}
+	if spec.Action == "rci-recover" || (spec.Interactive && m.checkInstalled && m.supportsRCI()) {
+		// Only explicit recovery may invoke native automatic token generation.
+		access := m.RCI(context.Background()).Access
+		if (spec.Action == "rci-recover" && access != "required") || (spec.Interactive && access != "ready") {
+			release()
+			return JobView{}, ErrCommand
+		}
 	}
 	if unchanged != nil {
 		ctx, done := context.WithTimeout(context.Background(), 5*time.Second)
@@ -251,7 +264,7 @@ func (m *Jobs) startWithPolicy(owner string, r CommandRequest, editor *ConfigEdi
 			return JobView{}, ErrJob
 		}
 	}
-	terminal, err := m.startTerminal(command, spec.Interactive)
+	terminal, err := m.startTerminal(command, spec.Interactive || spec.Action == "rci-recover")
 	if err != nil {
 		cancel()
 		// Terminal setup can fail after exec has already started native work.
@@ -306,12 +319,14 @@ func (m *Jobs) run(ctx context.Context, j *nativeJob, release func()) {
 	go func() {
 		defer close(drained)
 		buf := make([]byte, 4096)
+		var filter consoleFilter
 		for {
 			n, err := j.terminal.Read(buf)
-			if n > 0 {
+			if n > 0 && j.action != "rci-recover" {
+				safe := filter.clean(buf[:n])
 				m.mu.Lock()
 				j.lastActivity = time.Now()
-				j.output = append(j.output, buf[:n]...)
+				j.output = append(j.output, safe...)
 				if len(j.output) > maxJobOutput {
 					drop := len(j.output) - maxJobOutput
 					j.output = append([]byte(nil), j.output[drop:]...)
@@ -350,6 +365,9 @@ func (m *Jobs) run(ctx context.Context, j *nativeJob, release func()) {
 	case <-time.After(100 * time.Millisecond):
 	}
 	_ = j.terminal.Close()
+	if j.action == "rci-recover" && state == "completed" && m.RCI(ctx).Access != "ready" {
+		state = "failed"
+	}
 	configurationState := ""
 	if j.configEditor != nil {
 		readCtx, done := context.WithTimeout(context.Background(), 5*time.Second)

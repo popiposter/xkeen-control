@@ -113,3 +113,13 @@ installed generation is established.
 ## Operational evidence
 
 [Ledger4](https://github.com/popiposter/xkeen-control/issues/4) retains exact evidence and unknown/no-replay outcomes. Public versions/counts/hashes are sanitized; credentials, raw endpoints/config, cookies, private logs and backups remain local. No opkg upgrade, reboot, sustained benchmark or generic shell repair by default. Historical Gate2/appliance procedures are [archived](archive/OPERATIONS-before-0.3.1-cleanup.md), not current native installation authority.
+
+## XKeen 2.2 and KeeneticOS 5.2 (#280)
+
+This is the qualification procedure for the new source. Hardware acceptance remains pending.
+
+1. Confirm the target model and management path, private rollback snapshot, firmware recovery path and policy assignments. Keep a working local administration session. Keep Xray, DNS, geodata and the node pool unchanged.
+2. On the old firmware use the panel's native Stable update. The 2.1 updater needs GNU tar ahead of BusyBox. Verify the installed 2.2 version and channel, policy marks and actual selective traffic before changing firmware. A cancelled native update can exit successfully.
+3. After the separately authorized firmware change open **Components / Updates → KeeneticOS access**. If required, confirm recovery once. Stock XKeen creates its own token. On failure check administrative rights, local RCI and file permissions privately. Do not copy console secrets into tickets. Use Check access after an uncertain result.
+4. Verify the selective policy and its client assignments before starting or restarting. An absent policy can cause interception for every client. The optional full policy is distinct. Presence uses the native configured names and marks and cannot prove client assignment. Do not proceed with unknown scope.
+5. Check DIRECT and proxied clients, DNS, forced traffic, TCP/UDP, applicable TProxy DIVERT rules, GeoIPSET, API, observation and boot persistence. Qualify ARM64 and MIPS separately. On failure stop the rollout, preserve receipts and restore the compatible snapshot through the documented device recovery path. Rolling back the panel alone does not downgrade firmware or XKeen.
