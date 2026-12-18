@@ -2,7 +2,19 @@
 
 This is the current sequencing/status authority. Issues contain detailed task contracts; historical milestone logs are [archived](archive/README.md).
 
-## Current state (2026-12-03)
+## Current state (2026-12-18)
+
+[Issue #280](https://github.com/popiposter/xkeen-control/issues/280) and
+[PR #281](https://github.com/popiposter/xkeen-control/pull/281) added XKeen 2.2
+authorization and policy checks for KeeneticOS 5.2 in source `efd6ab0`.
+Independent review and local FULL passed on `61f38c0` with the same tree,
+including 130 Chromium tests and ARM64 and MIPS builds. An isolated run of
+the stock dispatcher used simulated firmware to verify initial authorization
+and replacement of a rejected token. The signed stable release below predates
+these changes. [Hardware checks](OPERATIONS.md#xkeen-22-and-keeneticos-52-280)
+for the upgrade and the [ARM64 fresh setup](FRESH-KEENETIC.md) remain open.
+
+### Published release and prior deployment evidence (2026-12-03)
 
 Signed stable [v0.4.37](RELEASES.md) is published from independently reviewed
 source `b5fc5da0c8b29b0bb5745a1df0b55945a356b462`. It adds detailed Mini App
